@@ -1,0 +1,164 @@
+//! "Visible changes": everything an agent or you changed since the last commit,
+//! with per-file +/- counts, line diffs and revert. Tracking is opt-in:
+//! [`track`] creates a repo and a baseline commit only when you press the button.
+
+use anyhow::{Context, Result};
+use git2::{build::CheckoutBuilder, DiffOptions, IndexAddOption, Patch, Repository, Signature};
+use serde::Serialize;
+use std::path::Path;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileChange {
+    pub path: String,
+    /// "A" added, "M" modified, "D" deleted.
+    pub status: String,
+    pub added: usize,
+    pub deleted: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffLine {
+    /// ' ' context, '+' added, '-' removed.
+    pub kind: char,
+    pub old: Option<u32>,
+    pub new: Option<u32>,
+    pub text: String,
+}
+
+pub fn is_tracked(root: &Path) -> bool {
+    Repository::open(root).is_ok()
+}
+
+/// Create a repo (if needed) and commit everything as the baseline.
+pub fn track(root: &Path) -> Result<()> {
+    let repo = match Repository::open(root) {
+        Ok(r) => r,
+        Err(_) => {
+            let r = Repository::init(root)?;
+            // Git for Windows ships core.autocrlf=true system-wide. In a baseline
+            // repo that turns every reverted LF file into CRLF, so store and
+            // restore exact bytes instead.
+            r.config()?.set_bool("core.autocrlf", false)?;
+            r
+        }
+    };
+    let mut index = repo.index()?;
+    index.add_all(["*"].iter(), IndexAddOption::DEFAULT, None)?;
+    index.write()?;
+    let tree = repo.find_tree(index.write_tree()?)?;
+    let sig = repo
+        .signature()
+        .or_else(|_| Signature::now("psi-desktop", "psi@localhost"))?;
+    let parent = repo.head().ok().and_then(|h| h.peel_to_commit().ok());
+    let parents: Vec<&git2::Commit> = parent.iter().collect();
+    repo.commit(Some("HEAD"), &sig, &sig, "psi baseline", &tree, &parents)?;
+    Ok(())
+}
+
+fn workdir_diff<'r>(repo: &'r Repository, path: Option<&str>) -> Result<git2::Diff<'r>> {
+    let head = repo.head().ok().and_then(|h| h.peel_to_tree().ok());
+    let mut opts = DiffOptions::new();
+    opts.include_untracked(true).recurse_untracked_dirs(true).show_untracked_content(true);
+    if let Some(p) = path {
+        opts.pathspec(p);
+    }
+    Ok(repo.diff_tree_to_workdir_with_index(head.as_ref(), Some(&mut opts))?)
+}
+
+pub fn changes(root: &Path) -> Result<Vec<FileChange>> {
+    let repo = Repository::open(root).context("not a version-controlled folder")?;
+    let diff = workdir_diff(&repo, None)?;
+    let mut out = Vec::new();
+    for i in 0..diff.deltas().len() {
+        let Some(patch) = Patch::from_diff(&diff, i)? else { continue };
+        let delta = patch.delta();
+        let path = delta
+            .new_file()
+            .path()
+            .or_else(|| delta.old_file().path())
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+        if crate::workspace::is_secret(path.rsplit('/').next().unwrap_or("")) {
+            continue;
+        }
+        let (_, added, deleted) = patch.line_stats()?;
+        let status = match delta.status() {
+            git2::Delta::Added | git2::Delta::Untracked => "A",
+            git2::Delta::Deleted => "D",
+            _ => "M",
+        };
+        out.push(FileChange { path, status: status.into(), added, deleted });
+    }
+    Ok(out)
+}
+
+pub fn file_diff(root: &Path, rel: &str) -> Result<Vec<DiffLine>> {
+    let repo = Repository::open(root)?;
+    let diff = workdir_diff(&repo, Some(rel))?;
+    let mut out = Vec::new();
+    diff.print(git2::DiffFormat::Patch, |_, _, line| {
+        let kind = line.origin();
+        if matches!(kind, ' ' | '+' | '-') {
+            out.push(DiffLine {
+                kind,
+                old: line.old_lineno(),
+                new: line.new_lineno(),
+                text: String::from_utf8_lossy(line.content()).trim_end_matches(['\n', '\r']).to_string(),
+            });
+        }
+        true
+    })?;
+    Ok(out)
+}
+
+/// Put one file back to the baseline. A file that did not exist there is deleted.
+pub fn revert(root: &Path, rel: &str) -> Result<()> {
+    let repo = Repository::open(root)?;
+    let in_head = repo
+        .head()
+        .ok()
+        .and_then(|h| h.peel_to_tree().ok())
+        .map(|t| t.get_path(Path::new(rel)).is_ok())
+        .unwrap_or(false);
+    if in_head {
+        let mut co = CheckoutBuilder::new();
+        co.force().path(rel);
+        repo.checkout_head(Some(&mut co))?;
+    } else {
+        let _ = std::fs::remove_file(root.join(rel));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn baseline_changes_diff_revert() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        std::fs::write(root.join("a.txt"), "one\ntwo\n").unwrap();
+        assert!(!is_tracked(root));
+        track(root).unwrap();
+        assert!(changes(root).unwrap().is_empty());
+
+        std::fs::write(root.join("a.txt"), "one\nTWO\nthree\n").unwrap();
+        std::fs::write(root.join("b.txt"), "new\n").unwrap();
+        let ch = changes(root).unwrap();
+        let a = ch.iter().find(|c| c.path == "a.txt").unwrap();
+        assert_eq!((a.status.as_str(), a.added, a.deleted), ("M", 2, 1));
+        assert!(ch.iter().any(|c| c.path == "b.txt" && c.status == "A"));
+
+        let lines = file_diff(root, "a.txt").unwrap();
+        assert!(lines.iter().any(|l| l.kind == '+' && l.text == "TWO"));
+        assert!(lines.iter().any(|l| l.kind == '-' && l.text == "two"));
+
+        revert(root, "a.txt").unwrap();
+        revert(root, "b.txt").unwrap();
+        assert!(changes(root).unwrap().is_empty());
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "one\ntwo\n");
+    }
+}
