@@ -1,7 +1,7 @@
 // One interface, two backends: the real Rust core inside Tauri, and a mock for
 // `npm run dev` in a normal browser, so the UI can be designed without Rust.
 
-import type { AcpEvent, AgentConfig, DiffLine, Entry, FileChange, PermMode, Session, WorkspaceInfo } from './types'
+import type { AcpEvent, AgentConfig, CommitDetail, DiffLine, Entry, FileChange, LogPage, PermMode, RefsInfo, Session, StatusInfo, WorkspaceInfo } from './types'
 import { mock } from './mock'
 
 export type OpenTarget = 'vscode' | 'terminal' | 'explorer' | 'reveal' | 'browser'
@@ -20,6 +20,12 @@ export interface Backend {
   changes(): Promise<FileChange[]>
   fileDiff(path: string): Promise<DiffLine[]>
   revertFile(path: string): Promise<void>
+  /** Git view, read side (git2). `all`: every branch; otherwise HEAD only. Pages of 300. */
+  gitLog(all: boolean, skip: number): Promise<LogPage>
+  gitRefs(): Promise<RefsInfo>
+  gitStatus(): Promise<StatusInfo>
+  gitCommitDetail(id: string): Promise<CommitDetail>
+  gitCommitDiff(id: string, path: string): Promise<DiffLine[]>
   listAgents(): Promise<AgentConfig[]>
   listSessions(): Promise<Session[]>
   createSession(title: string, agent: string): Promise<Session>
@@ -54,6 +60,11 @@ async function tauriBackend(): Promise<Backend> {
     changes: () => invoke('changes'),
     fileDiff: path => invoke('file_diff', { path }),
     revertFile: path => invoke('revert_file', { path }),
+    gitLog: (all, skip) => invoke('git_log', { all, skip }),
+    gitRefs: () => invoke('git_refs'),
+    gitStatus: () => invoke('git_status'),
+    gitCommitDetail: id => invoke('git_commit_detail', { id }),
+    gitCommitDiff: (id, path) => invoke('git_commit_diff', { id, path }),
     listAgents: () => invoke('list_agents'),
     listSessions: () => invoke('list_sessions'),
     createSession: (title, agent) => invoke('create_session', { title, agent }),

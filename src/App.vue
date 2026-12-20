@@ -10,6 +10,7 @@ import RightPanel from './components/RightPanel.vue'
 import ToolRail from './components/ToolRail.vue'
 import AutomationsView from './components/AutomationsView.vue'
 import CustomizationsView from './components/CustomizationsView.vue'
+import GitView from './components/git/GitView.vue'
 
 const app = useApp()
 onMounted(() => { void app.init(); addEventListener('keydown', keys) })
@@ -39,6 +40,7 @@ function keys(e: KeyboardEvent) {
         <SessionView v-else-if="app.view === 'session'" />
         <TeamView v-else-if="app.view === 'team'" />
         <AutomationsView v-else-if="app.view === 'automations'" />
+        <GitView v-else-if="app.view === 'git'" />
         <CustomizationsView v-else />
         <p v-if="app.error" class="err" role="alert">{{ app.error }} <button class="chip" @click="app.error = null">Dismiss</button></p>
       </main>

@@ -53,7 +53,8 @@ Ctrl+N new session · Ctrl+B sidebar · Ctrl+S save · Enter send · Shift+Enter
 | Team | Member pills (leader ♛), + Add member, Remove, layout grid / single / list, one column per member, "Waking up the team…" | `components/TeamView.vue` |
 | Code pane | Tabs, Source / Preview for `.md` and `.html` (sandboxed), Save, CodeMirror 6 with language by extension, live reload when an agent writes an unedited file | `components/CodePane.vue` |
 | Diff | Working copy vs last commit, old/new line numbers | `components/DiffView.vue` |
-| Tool rail | Changes (count badge), Files, Browser, Terminal | `components/ToolRail.vue` |
+| Tool rail | Git (opens the Git view in the centre), Changes (count badge), Files, Browser, Terminal | `components/ToolRail.vue` |
+| Git view | Left column: Changes, Branches, Stash, command log. Commit graph (graph, refs, message, author, date, hash; lanes from `lib/lanes.ts`, only visible rows drawn) with search and an all/current branch filter; commit detail and diff below. One pane at a time below 860 px. Keys when no text field has focus | `components/git/*.vue`, `stores/git.ts` |
 | Right panel | Changes (name + dim folder, Diff / Open / Revert, "Track changes" when not a repo), Files tree with search, context menu (Add to chat, Show in folder, Copy relative/absolute path, Rename, Delete with confirm), Open in (VS Code ✓, Terminal, File Explorer, Browser), browser preview | `components/RightPanel.vue` |
 | Automations | Scheduled sessions (preview until P7) | `components/AutomationsView.vue` |
 | Customizations | Name, Oddity URL and key (keychain), Test models, agents list, instruction canon check | `components/CustomizationsView.vue` |
@@ -72,7 +73,8 @@ Ctrl+N new session · Ctrl+B sidebar · Ctrl+S save · Enter send · Shift+Enter
 ```
 Vue 3 (src/)  ──invoke()/Channel──▶  src-tauri (commands only)  ──▶  psi-core (all logic)
                                                                     ├ workspace.rs  guard, tree, read, write, rename, remove
-                                                                    ├ git.rs        track, changes, file_diff, revert (git2)
+                                                                    ├ git/mod.rs    track, changes, file_diff, revert (git2)
+                                                                    ├ git/log.rs    graph pages, refs, status, commit diffs (git2)
                                                                     ├ acp.rs        spawn agent, JSON-RPC over stdio,
                                                                     │               fs/read, fs/write, request_permission
                                                                     └ store.rs      sessions + messages (SQLite)
@@ -88,6 +90,7 @@ the whole UI with sample data, so design work needs no Rust.
 | `open_workspace`, `tree`, `read_file`, `save_file`, `rename_path`, `delete_path` | `Workspace` |
 | `open_in` (vscode, terminal, explorer, reveal, browser) | OS process, path guarded |
 | `track_changes`, `changes`, `file_diff`, `revert_file` | `git` |
+| `git_log`, `git_refs`, `git_status`, `git_commit_detail`, `git_commit_diff` | `git::log` (read only, off the UI thread) |
 | `list_sessions`, `create_session`, `update_session`, `session_messages`, `save_message` | `Store` |
 | `set_policy`, `agent_prompt` (streams `AcpEvent`), `cancel_prompt`, `stop_agent`, `answer_permission` | `AcpClient`, `PermissionHub`, `Policy` |
 | `oddity_status`, `set_oddity_key`, `oddity_models` | keyring, reqwest |

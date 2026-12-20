@@ -3,7 +3,7 @@ import { computed, reactive, ref } from 'vue'
 import { backend, type Backend, type OpenTarget } from '../lib/api'
 import type { AcpEvent, AgentConfig, Entry, FileChange, Item, PermMode, Session, Step, Tab, WorkspaceInfo } from '../lib/types'
 
-type View = 'home' | 'session' | 'team' | 'automations' | 'customizations'
+type View = 'home' | 'session' | 'team' | 'automations' | 'customizations' | 'git'
 export interface TeamMember { agentId: string; role: 'leader' | 'member'; sessionId?: string }
 export interface Team { id: string; name: string; members: TeamMember[] }
 type RightTab = 'changes' | 'files' | 'browser' | 'terminal'
@@ -136,6 +136,12 @@ export const useApp = defineStore('app', () => {
 
   // ----- sessions -----
   function setRight(t: RightTab) { right.value = t; showRight.value = true; keep('psi.right', t) }
+  /** The Git view fills the centre; pressing Git again goes back to where you were. */
+  let beforeGit: View = 'home'
+  function toggleGit() {
+    if (view.value === 'git') { view.value = beforeGit; return }
+    beforeGit = view.value; view.value = 'git'
+  }
   function newSession() { currentId.value = null; view.value = 'home' }
   async function openSession(id: string) {
     currentId.value = id; view.value = 'session'
@@ -261,7 +267,7 @@ export const useApp = defineStore('app', () => {
   return {
     ready, real, ws, tree, changes, sessions, agents, items, running, currentId, view, right, showSide, showRight, agentId, perm,
     userName, oddityUrl, keyPrefix, tabs, activeTab, texts, error, current, timeline, agentName,
-    init, openFolder, draftAppend, openWith, renamePath, deletePath, openIn, addToChat, teams, team, teamId, teamTarget, teamLayout, waking, openTeam, createTeam, addMember, removeMember, sendTeam, refreshChanges, track, openFile, closeTab, edit, save, revert, fileDiff, setRight, newSession, openSession,
+    init, openFolder, draftAppend, openWith, renamePath, deletePath, openIn, addToChat, teams, team, teamId, teamTarget, teamLayout, waking, openTeam, createTeam, addMember, removeMember, sendTeam, refreshChanges, track, openFile, closeTab, edit, save, revert, fileDiff, setRight, toggleGit, newSession, openSession,
     setPerm, setAgent, markDone, send, cancel, answer, setKey, testModels, setName, setOddityUrl,
   }
 })

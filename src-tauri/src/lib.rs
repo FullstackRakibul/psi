@@ -1,6 +1,7 @@
 //! Tauri commands: a thin layer that turns UI calls into psi-core calls.
 //! Rule: no business logic here. If a command grows, move the logic into psi-core.
 
+use psi_core::git::log::{CommitDetail, LogPage, RefsInfo, StatusInfo};
 use psi_core::git::{self, DiffLine, FileChange};
 use psi_core::{AcpClient, AcpEvent, AgentCommand, Entry, PermissionHub, Policy, Session, Store, Workspace};
 use serde::{Deserialize, Serialize};
@@ -180,6 +181,45 @@ fn revert_file(path: String, state: State<'_, AppState>) -> Res<()> {
     let ws = state.ws()?;
     ws.guard(&path).map_err(e)?;
     git::revert(ws.root(), &path).map_err(e)
+}
+
+// ---------- Git view (read side) ----------
+
+/// Run blocking git work off the UI thread.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> Res<T> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(e)?.map_err(e)
+}
+
+#[tauri::command]
+async fn git_log(all: bool, skip: usize, state: State<'_, AppState>) -> Res<LogPage> {
+    let root = state.ws()?.root().to_path_buf();
+    blocking(move || git::log::log(&root, all, skip, git::log::PAGE)).await
+}
+
+#[tauri::command]
+async fn git_refs(state: State<'_, AppState>) -> Res<RefsInfo> {
+    let root = state.ws()?.root().to_path_buf();
+    blocking(move || git::log::refs(&root)).await
+}
+
+#[tauri::command]
+async fn git_status(state: State<'_, AppState>) -> Res<StatusInfo> {
+    let root = state.ws()?.root().to_path_buf();
+    blocking(move || git::log::status(&root)).await
+}
+
+#[tauri::command]
+async fn git_commit_detail(id: String, state: State<'_, AppState>) -> Res<CommitDetail> {
+    let root = state.ws()?.root().to_path_buf();
+    blocking(move || git::log::commit_detail(&root, &id)).await
+}
+
+#[tauri::command]
+async fn git_commit_diff(id: String, path: String, state: State<'_, AppState>) -> Res<Vec<DiffLine>> {
+    let ws = state.ws()?;
+    ws.guard(&path).map_err(e)?;
+    let root = ws.root().to_path_buf();
+    blocking(move || git::log::commit_file_diff(&root, &id, &path)).await
 }
 
 // ---------- sessions ----------
@@ -383,6 +423,11 @@ pub fn run() {
             changes,
             file_diff,
             revert_file,
+            git_log,
+            git_refs,
+            git_status,
+            git_commit_detail,
+            git_commit_diff,
             list_agents,
             list_sessions,
             create_session,

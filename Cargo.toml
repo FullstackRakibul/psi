@@ -7,3 +7,7 @@ anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["process", "io-util", "rt-multi-thread", "macros", "sync", "time"] }
+
+# libgit2 is C code: unoptimised, a 10k-commit walk takes seconds in `tauri dev`.
+[profile.dev.package.libgit2-sys]
+opt-level = 3

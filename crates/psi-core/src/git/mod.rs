@@ -1,11 +1,16 @@
 //! "Visible changes": everything an agent or you changed since the last commit,
 //! with per-file +/- counts, line diffs and revert. Tracking is opt-in:
 //! [`track`] creates a repo and a baseline commit only when you press the button.
+//!
+//! The Git view lives in the submodules: [`log`] reads history, refs and status
+//! with git2.
 
 use anyhow::{Context, Result};
 use git2::{build::CheckoutBuilder, DiffOptions, IndexAddOption, Patch, Repository, Signature};
 use serde::Serialize;
 use std::path::Path;
+
+pub mod log;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -70,21 +75,38 @@ fn workdir_diff<'r>(repo: &'r Repository, path: Option<&str>) -> Result<git2::Di
 pub fn changes(root: &Path) -> Result<Vec<FileChange>> {
     let repo = Repository::open(root).context("not a version-controlled folder")?;
     let diff = workdir_diff(&repo, None)?;
+    patch_changes(&diff, false)
+}
+
+/// Path of a delta with `/` separators.
+pub(crate) fn delta_path(delta: &git2::DiffDelta) -> String {
+    delta
+        .new_file()
+        .path()
+        .or_else(|| delta.old_file().path())
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default()
+}
+
+/// True for `.env*` files anywhere in the tree: never staged, diffed or sent to a model.
+pub(crate) fn is_secret_path(path: &str) -> bool {
+    crate::workspace::is_secret(path.rsplit('/').next().unwrap_or(""))
+}
+
+/// One [`FileChange`] per delta, `.env*` files left out. With `mark_untracked`,
+/// untracked files get "?" instead of "A", so the Git view can tell them apart.
+pub(crate) fn patch_changes(diff: &git2::Diff, mark_untracked: bool) -> Result<Vec<FileChange>> {
     let mut out = Vec::new();
     for i in 0..diff.deltas().len() {
-        let Some(patch) = Patch::from_diff(&diff, i)? else { continue };
+        let Some(patch) = Patch::from_diff(diff, i)? else { continue };
         let delta = patch.delta();
-        let path = delta
-            .new_file()
-            .path()
-            .or_else(|| delta.old_file().path())
-            .map(|p| p.to_string_lossy().replace('\\', "/"))
-            .unwrap_or_default();
-        if crate::workspace::is_secret(path.rsplit('/').next().unwrap_or("")) {
+        let path = delta_path(&delta);
+        if is_secret_path(&path) || delta.status() == git2::Delta::Conflicted {
             continue;
         }
         let (_, added, deleted) = patch.line_stats()?;
         let status = match delta.status() {
+            git2::Delta::Untracked if mark_untracked => "?",
             git2::Delta::Added | git2::Delta::Untracked => "A",
             git2::Delta::Deleted => "D",
             _ => "M",
@@ -94,9 +116,8 @@ pub fn changes(root: &Path) -> Result<Vec<FileChange>> {
     Ok(out)
 }
 
-pub fn file_diff(root: &Path, rel: &str) -> Result<Vec<DiffLine>> {
-    let repo = Repository::open(root)?;
-    let diff = workdir_diff(&repo, Some(rel))?;
+/// The +/-/context lines of a diff, for the diff views.
+pub(crate) fn diff_lines(diff: &git2::Diff) -> Result<Vec<DiffLine>> {
     let mut out = Vec::new();
     diff.print(git2::DiffFormat::Patch, |_, _, line| {
         let kind = line.origin();
@@ -111,6 +132,12 @@ pub fn file_diff(root: &Path, rel: &str) -> Result<Vec<DiffLine>> {
         true
     })?;
     Ok(out)
+}
+
+pub fn file_diff(root: &Path, rel: &str) -> Result<Vec<DiffLine>> {
+    let repo = Repository::open(root)?;
+    let diff = workdir_diff(&repo, Some(rel))?;
+    diff_lines(&diff)
 }
 
 /// Put one file back to the baseline. A file that did not exist there is deleted.
