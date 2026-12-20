@@ -1,5 +1,25 @@
+# Build output
 node_modules/
 dist/
 target/
 src-tauri/gen/
 *.log
+*.tsbuildinfo
+.vite/
+
+# Secrets: psi never stages, diffs or sends .env files to a model
+.env
+.env.*
+!.env.example
+
+# Local tool and editor settings
+.claude/settings.local.json
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
