@@ -5,17 +5,24 @@ import { useApp } from '../stores/app'
 
 const app = useApp()
 const q = ref('')
-const open = ref(new Set<string>(['src']))
+/** Open folders, by absolute path (roots start open). */
+const open = ref(new Set<string>())
 const url = ref('http://localhost:5173')
 const frame = ref(url.value)
 
-const changed = computed(() => new Map(app.changes.map(c => [c.path, c.status])))
-const rows = computed(() => {
-  if (q.value) return app.tree.filter(e => !e.isDir && e.path.toLowerCase().includes(q.value.toLowerCase())).map(e => ({ ...e, depth: 0, label: e.path }))
-  return app.tree
-    .filter(e => { const parts = e.path.split('/'); return parts.slice(0, -1).every((_, i) => open.value.has(parts.slice(0, i + 1).join('/'))) })
-    .sort((a, b) => {
-      const pa = a.path.split('/'), pb = b.path.split('/')
+const changed = computed(() => new Map(app.changes.map(c => [c.abs, c.status])))
+type Row = { path: string; rel: string; isDir: boolean; locked: boolean; depth: number; label: string; top?: boolean }
+const isOpen = (p: string) => !open.value.has('!' + p) && (open.value.has(p) || app.roots.some(r => r.path === p))
+const rows = computed<Row[]>(() => {
+  const s = q.value.toLowerCase()
+  if (s) return app.tree.filter(e => !e.isDir && e.rel.toLowerCase().includes(s)).map(e => ({ path: e.path, rel: e.rel, isDir: e.isDir, locked: e.locked, depth: 0, label: app.shortPath(e.path) }))
+  const out: Row[] = []
+  for (const r of app.included) {
+    out.push({ path: r.path, rel: '', isDir: true, locked: false, depth: 0, label: r.label + (r.role ? ` · ${r.role}` : ''), top: true })
+    if (!isOpen(r.path)) continue
+    const mine = app.tree.filter(e => e.root === r.id && e.rel.split('/').slice(0, -1).every((_, i, a) => isOpen(r.path + '/' + a.slice(0, i + 1).join('/'))))
+    mine.sort((a, b) => {
+      const pa = a.rel.split('/'), pb = b.rel.split('/')
       for (let i = 0; i < Math.min(pa.length, pb.length); i++) {
         if (pa[i] !== pb[i]) {
           const da = i < pa.length - 1 || a.isDir, db = i < pb.length - 1 || b.isDir
@@ -24,7 +31,9 @@ const rows = computed(() => {
       }
       return pa.length - pb.length
     })
-    .map(e => ({ ...e, depth: e.path.split('/').length - 1, label: e.path.split('/').pop()! }))
+    for (const e of mine) out.push({ path: e.path, rel: e.rel, isDir: e.isDir, locked: e.locked, depth: e.rel.split('/').length, label: e.rel.split('/').pop()! })
+  }
+  return out
 })
 // ----- file context menu and "Open in" menu -----
 const menu = ref<{ x: number; y: number; path: string; isDir: boolean; locked: boolean } | null>(null)
@@ -40,7 +49,7 @@ const close = () => { menu.value = null; openMenu.value = false }
 onMounted(() => addEventListener('click', close))
 onUnmounted(() => removeEventListener('click', close))
 async function copy(text: string) { try { await navigator.clipboard.writeText(text); copied.value = 'Copied' } catch { copied.value = text } setTimeout(() => (copied.value = ''), 1500) }
-const abs = (p: string) => (app.ws?.root ?? '').replace(/[\\/]$/, '') + '/' + p
+const rel = (p: string) => app.tree.find(e => e.path === p)?.rel ?? p
 function startRename(p: string) { renaming.value = p; newName.value = p.split('/').pop() ?? p }
 async function doRename() {
   const p = renaming.value; renaming.value = null; if (!p || !newName.value.trim()) return
@@ -51,14 +60,17 @@ const targets: { id: OpenTarget; label: string; icon: string }[] = [
   { id: 'vscode', label: 'VS Code', icon: '⌘' }, { id: 'terminal', label: 'Terminal', icon: '›_' },
   { id: 'explorer', label: 'File Explorer', icon: '▭' }, { id: 'browser', label: 'Browser', icon: '◍' },
 ]
-function toggle(p: string) { const s = new Set(open.value); s.has(p) ? s.delete(p) : s.add(p); open.value = s }
+function toggle(p: string) {
+  const s = new Set(open.value), was = isOpen(p)
+  s.delete(p); s.delete('!' + p); s.add(was ? '!' + p : p)
+  open.value = s
+}
 const icon = (p: string) => p.endsWith('.vue') ? 'V' : p.endsWith('.rs') ? 'RS' : /\.(t|j)sx?$/.test(p) ? 'JS' : p.endsWith('.json') ? '{}' : p.endsWith('.md') ? 'MD' : '·'
 </script>
 
 <template>
   <aside class="right">
     <div class="tabs">
-      <button :class="{ on: app.right === 'changes' }" @click="app.setRight('changes')">Changes<span v-if="app.changes.length" class="n">{{ app.changes.length }}</span></button>
       <button :class="{ on: app.right === 'files' }" @click="app.setRight('files')">Files</button>
       <button v-if="app.right === 'browser'" class="on">Browser</button>
       <button v-if="app.right === 'terminal'" class="on">Terminal</button>
@@ -73,26 +85,13 @@ const icon = (p: string) => p.endsWith('.vue') ? 'V' : p.endsWith('.rs') ? 'RS' 
       <button class="ib" title="Refresh" @click="app.refreshChanges()">↻</button>
     </div>
 
-    <div v-if="app.right === 'changes'" class="body scroll">
-      <div v-if="app.ws && !app.ws.tracked" class="empty">
-        <p>Not a version-controlled folder.</p>
-        <p class="dim">Track changes to see every agent edit as a diff you can revert.</p>
-        <button class="btn pri" @click="app.track()">Track changes</button>
-      </div>
-      <p v-else-if="!app.changes.length" class="empty dim">No changes since the last commit.</p>
-      <div v-for="c in app.changes" :key="c.path" class="chg">
-        <button class="o" @click="app.openFile(c.path, 'diff')"><span class="st" :class="c.status">{{ c.status }}</span><span class="p"><b>{{ c.path.split('/').pop() }}</b> <span class="dim">{{ c.path.split('/').slice(0, -1).join('/') }}</span></span><span class="plus">+{{ c.added }}</span><span class="minus">−{{ c.deleted }}</span></button>
-        <div class="acts"><button class="chip" @click="app.openFile(c.path, 'diff')">Diff</button><button class="chip" @click="app.openFile(c.path)">Open</button><button class="chip" @click="app.revert(c.path)">Revert</button></div>
-      </div>
-    </div>
-
-    <div v-else-if="app.right === 'files'" class="body files">
+    <div v-if="app.right === 'files'" class="body files">
       <input v-model="q" class="search" placeholder="Search files by name" aria-label="Search files" />
       <div class="scroll tree">
-        <button v-if="app.ws" class="node root" @click="app.openFolder()">▾ {{ app.ws.name }}</button>
-        <button v-for="e in rows" :key="e.path" class="node" :class="{ locked: e.locked }" :style="{ paddingLeft: 10 + e.depth * 14 + 'px' }"
-          :title="e.locked ? 'Hidden from agents' : e.path" @click="e.isDir ? toggle(e.path) : app.openFile(e.path)" @contextmenu.prevent.stop="showMenu($event, e)">
-          <span class="car">{{ e.isDir ? (open.has(e.path) ? '▾' : '▸') : '' }}</span>
+        <p v-if="!app.included.length" class="empty dim">No folder is included. Add or include one in Context.</p>
+        <button v-for="e in rows" :key="e.path" class="node" :class="{ locked: e.locked, root: e.top }" :style="{ paddingLeft: 10 + e.depth * 14 + 'px' }"
+          :title="e.locked ? 'Hidden from agents' : e.path" @click="e.isDir ? toggle(e.path) : app.openFile(e.path)" @contextmenu.prevent.stop="!e.top && showMenu($event, e)">
+          <span class="car">{{ e.isDir ? (isOpen(e.path) ? '▾' : '▸') : '' }}</span>
           <span class="fi">{{ e.isDir ? '▭' : e.locked ? '🔒' : icon(e.path) }}</span>
           <input v-if="renaming === e.path" v-model="newName" class="ren" aria-label="New name" @click.stop @keydown.enter.prevent="doRename" @keydown.esc="renaming = null" @blur="doRename" />
           <template v-else>{{ e.label }}</template>
@@ -114,14 +113,14 @@ const icon = (p: string) => p.endsWith('.vue') ? 'V' : p.endsWith('.rs') ? 'RS' 
       <button role="menuitem" :disabled="menu.locked || menu.isDir" @click="app.addToChat(menu.path); close()">Add to chat</button>
       <hr />
       <button role="menuitem" @click="app.openIn('reveal', menu.locked ? undefined : menu.path); close()">Show in folder</button>
-      <button role="menuitem" @click="copy(menu.path); close()">Copy relative path</button>
-      <button role="menuitem" @click="copy(abs(menu.path)); close()">Copy absolute path</button>
+      <button role="menuitem" @click="copy(rel(menu.path)); close()">Copy relative path</button>
+      <button role="menuitem" @click="copy(menu.path); close()">Copy absolute path</button>
       <hr />
       <button role="menuitem" :disabled="menu.locked" @click="startRename(menu.path); close()">Rename</button>
       <button role="menuitem" class="danger" :disabled="menu.locked" @click="confirmDel = menu.path; close()">Delete</button>
     </div>
     <div v-if="confirmDel" class="confirm" role="alertdialog" aria-label="Confirm delete">
-      <p>Delete <b>{{ confirmDel }}</b>? {{ app.ws?.tracked ? 'You can get it back from Changes → Revert.' : 'This folder is not tracked, so this cannot be undone.' }}</p>
+      <p>Delete <b>{{ app.shortPath(confirmDel) }}</b>? {{ app.rootOf(confirmDel)?.tracked ? 'You can get it back from Changes → Revert.' : 'This folder is not tracked, so this cannot be undone.' }}</p>
       <div><button class="btn" @click="confirmDel = null">Cancel</button><button class="btn danger" @click="app.deletePath(confirmDel!); confirmDel = null">Delete</button></div>
     </div>
     <p v-if="copied" class="toast">{{ copied }}</p>
@@ -135,7 +134,7 @@ const icon = (p: string) => p.endsWith('.vue') ? 'V' : p.endsWith('.rs') ? 'RS' 
 .tabs > button:not(.ib) { border: 0; background: transparent; color: var(--mut); padding: 5px 10px; border-radius: 6px; font-weight: 500; }
 .tabs > button.on { background: var(--el2); color: var(--ink); }
 .tabs .ib { margin-left: auto; }
-.n { background: var(--star); color: #fff; border-radius: 99px; font-size: 10px; padding: 0 5px; margin-left: 4px; }
+.n { background: var(--star); color: var(--on-accent); border-radius: 99px; font-size: 10px; padding: 0 5px; margin-left: 4px; }
 .body { flex: 1; min-height: 0; }
 .empty { padding: 14px; font-size: 13px; }
 .empty p { margin: 0 0 8px; }
@@ -161,7 +160,7 @@ iframe { flex: 1; border: 0; background: #fff; }
 .grow { flex: 1; }
 .openin { position: relative; display: flex; }
 .caret { width: 18px; }
-.menu { position: fixed; z-index: 50; min-width: 200px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 4px; box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+.menu { position: fixed; z-index: 50; min-width: 200px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 4px; box-shadow: var(--shadow); }
 .menu.drop { position: absolute; top: 34px; right: 0; }
 .menu button { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: transparent; text-align: left; padding: 7px 10px; border-radius: 5px; font-size: 13px; }
 .menu button:hover:not(:disabled) { background: var(--el); }
@@ -174,6 +173,6 @@ iframe { flex: 1; border: 0; background: #fff; }
 .confirm { position: absolute; left: 8px; right: 8px; bottom: 8px; background: var(--card); border: 1px solid var(--bad); border-radius: 10px; padding: 12px; z-index: 6; font-size: 13px; }
 .confirm p { margin: 0 0 10px; overflow-wrap: anywhere; }
 .confirm div { display: flex; gap: 8px; justify-content: flex-end; }
-.btn.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
+.btn.danger { background: var(--bad); border-color: var(--bad); color: var(--on-accent); }
 .toast { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 4px 12px; border-radius: 99px; font-size: 12px; margin: 0; }
 </style>

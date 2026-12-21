@@ -5,6 +5,7 @@ import { defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
 import { backend, type Backend } from '../lib/api'
 import { lanes, type LaneRow } from '../lib/lanes'
+import { useApp } from './app'
 import type { BranchInfo, CommitDetail, CommitInfo, DiffLine, LogEntry, RefsInfo, StatusInfo } from '../lib/types'
 
 export type Panel = 'files' | 'branches' | 'commits' | 'stash'
@@ -21,6 +22,9 @@ export const useGit = defineStore('git', () => {
   const loading = ref(false)
   const error = ref<string | null>(null)
   const notRepo = ref(false)
+  /** The folder whose history is shown: one of the included, git-tracked roots. */
+  const root = ref<string | null>(null)
+  const repos = computed(() => useApp().included.filter(r => r.tracked))
   const refs = ref<RefsInfo | null>(null)
   const status = ref<StatusInfo>({ staged: [], unstaged: [], conflicted: [] })
   // shallowRef: 10,000 commits do not need deep reactivity.
@@ -88,17 +92,23 @@ export const useGit = defineStore('git', () => {
   /** Reload refs, status and the first page of history, keeping the selection. */
   async function refresh() {
     api ??= await backend
+    if (!root.value || !repos.value.some(r => r.id === root.value)) {
+      const next = repos.value[0]?.id ?? null
+      if (next !== root.value) { root.value = next; commits.value = []; selected.value = null }
+    }
+    const id = root.value
+    if (!id) { notRepo.value = true; refs.value = null; commits.value = []; rows.value = []; return }
     loading.value = true; error.value = null
     try {
-      const r = await api.gitRefs().catch(e => { if (/not a git repository/i.test(String(e))) { notRepo.value = true; return null } throw e })
+      const r = await api.gitRefs(id).catch(e => { if (/not a git repository/i.test(String(e))) { notRepo.value = true; return null } throw e })
       if (!r) { refs.value = null; commits.value = []; rows.value = []; return }
       notRepo.value = false
       refs.value = r
-      status.value = await api.gitStatus()
+      status.value = await api.gitStatus(id)
       // Reload as many commits as were loaded before, so the scroll position holds.
       const want = Math.max(commits.value.length, 1)
       let list: CommitInfo[] = [], skip = 0, page
-      do { page = await api.gitLog(all.value, skip); list = list.concat(page.commits); skip += page.commits.length } while (page.more && list.length < want)
+      do { page = await api.gitLog(id, all.value, skip); list = list.concat(page.commits); skip += page.commits.length } while (page.more && list.length < want)
       setCommits(list, page.more)
       if (!selected.value || !index.value.has(selected.value)) await select(r.headId && index.value.has(r.headId) ? r.headId : list[0]?.id ?? null)
     } catch (e) { error.value = String(e) } finally { loading.value = false }
@@ -113,18 +123,20 @@ export const useGit = defineStore('git', () => {
   async function loadMore() {
     if (!more.value || loading.value) return
     loading.value = true
-    const page = await guard(api.gitLog(all.value, commits.value.length))
+    if (!root.value) return
+    const page = await guard(api.gitLog(root.value, all.value, commits.value.length))
     loading.value = false
     if (page) setCommits(commits.value.concat(page.commits), page.more)
   }
 
   async function setAll(v: boolean) { all.value = v; commits.value = []; await refresh() }
+  async function setRoot(id: string) { root.value = id; commits.value = []; selected.value = null; await refresh() }
 
   async function select(id: string | null) {
     selected.value = id
     detail.value = null
-    if (!id) { shown.value = null; diff.value = []; return }
-    const d = await guard(api.gitCommitDetail(id))
+    if (!id || !root.value) { shown.value = null; diff.value = []; return }
+    const d = await guard(api.gitCommitDetail(root.value, id))
     if (selected.value !== id || !d) return
     detail.value = d
     await showCommitFile(id, d.files[0]?.path ?? null)
@@ -134,13 +146,16 @@ export const useGit = defineStore('git', () => {
     shown.value = { kind: 'commit', id, path }
     diff.value = []; diffError.value = null
     if (!path) return
-    try { const lines = await api.gitCommitDiff(id, path); if (shown.value?.kind === 'commit' && shown.value.path === path) diff.value = lines } catch (e) { diffError.value = String(e) }
+    if (!root.value) return
+    try { const lines = await api.gitCommitDiff(root.value, id, path); if (shown.value?.kind === 'commit' && shown.value.path === path) diff.value = lines } catch (e) { diffError.value = String(e) }
   }
 
   async function showWorkFile(path: string, staged: boolean) {
     shown.value = { kind: 'work', path, staged }
     diff.value = []; diffError.value = null
-    try { const lines = await api.fileDiff(path); if (shown.value?.kind === 'work' && shown.value.path === path) diff.value = lines } catch (e) { diffError.value = String(e) }
+    const base = repos.value.find(r => r.id === root.value)?.path
+    if (!base) return
+    try { const lines = await api.fileDiff(base + '/' + path); if (shown.value?.kind === 'work' && shown.value.path === path) diff.value = lines } catch (e) { diffError.value = String(e) }
   }
 
   /** Select a commit by id, loading more pages until it is in the list (or history ends). */
@@ -161,8 +176,8 @@ export const useGit = defineStore('git', () => {
   }
 
   return {
-    loading, error, notRepo, refs, status, commits, rows, more, all, query, focus, selected, detail, shown, diff, diffError, cursor, pane, showRemote, showTags, log,
+    loading, error, notRepo, root, repos, refs, status, commits, rows, more, all, query, focus, selected, detail, shown, diff, diffError, cursor, pane, showRemote, showTags, log,
     index, labels, matches, localBranches, remoteBranches, branchItems, files,
-    open, refresh, loadMore, setAll, select, showCommitFile, showWorkFile, reveal, step,
+    open, refresh, loadMore, setAll, setRoot, select, showCommitFile, showWorkFile, reveal, step,
   }
 })

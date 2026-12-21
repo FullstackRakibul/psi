@@ -5,17 +5,17 @@
 //! Agents that speak ACP: `agent acp` (pandulipi), Claude Code through an ACP
 //! adapter, Gemini CLI, and others. Each one is configured by command + args.
 
-use crate::workspace::Workspace;
+use crate::workspace::SharedRoots;
 use anyhow::{anyhow, bail, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use std::collections::HashMap;
 use tokio::sync::{mpsc, oneshot, Mutex};
 
 /// What the UI receives while an agent works. Sent to Vue over a Tauri Channel.
@@ -30,6 +30,9 @@ pub enum AcpEvent {
     FileWritten { path: String },
     /// A read or write that the guard or the permission mode refused.
     Refused { path: String, reason: String },
+    /// Sent once per chat: the agent wrote without asking. Its writes are
+    /// limited to git-tracked folders from now on.
+    SelfApproves,
     Stderr { line: String },
     Exited,
 }
@@ -43,34 +46,6 @@ pub struct Policy {
     pub auto_approve: AtomicBool,
 }
 
-/// Open permission questions, keyed by a request id the UI sends back.
-#[derive(Clone, Default)]
-pub struct PermissionHub {
-    open: Arc<Mutex<HashMap<String, oneshot::Sender<Value>>>>,
-    next: Arc<AtomicU64>,
-}
-
-impl PermissionHub {
-    async fn register(&self) -> (String, oneshot::Receiver<Value>) {
-        let id = format!("perm-{}", self.next.fetch_add(1, Ordering::Relaxed));
-        let (tx, rx) = oneshot::channel();
-        self.open.lock().await.insert(id.clone(), tx);
-        (id, rx)
-    }
-
-    /// `option_id` is one of the `optionId`s the agent offered; `None` cancels.
-    pub async fn answer(&self, request_id: &str, option_id: Option<String>) -> bool {
-        let outcome = match option_id {
-            Some(id) => json!({ "outcome": "selected", "optionId": id }),
-            None => json!({ "outcome": "cancelled" }),
-        };
-        match self.open.lock().await.remove(request_id) {
-            Some(tx) => tx.send(outcome).is_ok(),
-            None => false,
-        }
-    }
-}
-
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<std::result::Result<Value, Value>>>>>;
 
 pub struct AcpClient {
@@ -80,6 +55,8 @@ pub struct AcpClient {
     child: Mutex<Child>,
     pub policy: Arc<Policy>,
     perms: PermissionHub,
+    /// This chat's approvals, and whether the agent approves its own edits.
+    pub review: Arc<ReviewState>,
 }
 
 pub struct AgentCommand<'a> {
@@ -92,14 +69,15 @@ pub struct AgentCommand<'a> {
 impl AcpClient {
     pub async fn spawn(
         cmd: AgentCommand<'_>,
-        ws: Workspace,
+        roots: SharedRoots,
         events: mpsc::UnboundedSender<AcpEvent>,
         perms: PermissionHub,
         policy: Arc<Policy>,
     ) -> Result<Arc<Self>> {
+        let cwd = lock(&roots)?.primary().map(|r| r.info.path.clone()).ok_or_else(|| anyhow!("include at least one folder in the context first"))?;
         let mut c = Command::new(cmd.program);
         c.args(cmd.args)
-            .current_dir(ws.root())
+            .current_dir(&cwd)
             .envs(cmd.env.iter().cloned())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -119,6 +97,7 @@ impl AcpClient {
             child: Mutex::new(child),
             policy,
             perms,
+            review: Arc::default(),
         });
 
         let ev = events.clone();
@@ -128,7 +107,7 @@ impl AcpClient {
                 let _ = ev.send(AcpEvent::Stderr { line });
             }
         });
-        tokio::spawn(read_loop(me.clone(), stdout, ws, events));
+        tokio::spawn(read_loop(me.clone(), stdout, roots, events));
         Ok(me)
     }
 
@@ -168,13 +147,26 @@ impl AcpClient {
         .await
     }
 
-    pub async fn new_session(&self, cwd: &Path) -> Result<String> {
-        let r = self.request("session/new", json!({ "cwd": cwd, "mcpServers": [] })).await?;
+    /// True when the `initialize` answer advertises
+    /// `agentCapabilities.sessionCapabilities.additionalDirectories`.
+    pub fn supports_extra_dirs(init: &Value) -> bool {
+        !init["agentCapabilities"]["sessionCapabilities"]["additionalDirectories"].is_null()
+    }
+
+    /// `extra` goes out as `additionalDirectories`, which ACP allows only when the
+    /// agent advertised it: pass an empty slice otherwise.
+    pub async fn new_session(&self, cwd: &Path, extra: &[PathBuf]) -> Result<String> {
+        let mut params = json!({ "cwd": cwd, "mcpServers": [] });
+        if !extra.is_empty() {
+            params["additionalDirectories"] = json!(extra);
+        }
+        let r = self.request("session/new", params).await?;
         r["sessionId"].as_str().map(String::from).ok_or_else(|| anyhow!("agent returned no sessionId"))
     }
 
     /// Resolves when the turn ends; updates stream as [`AcpEvent::Update`] meanwhile.
     pub async fn prompt(&self, session_id: &str, text: &str) -> Result<String> {
+        self.review.new_turn();
         let r = self
             .request("session/prompt", json!({ "sessionId": session_id, "prompt": [{ "type": "text", "text": text }] }))
             .await?;
@@ -195,7 +187,7 @@ impl AcpClient {
     }
 }
 
-async fn read_loop(me: Arc<AcpClient>, stdout: ChildStdout, ws: Workspace, ev: mpsc::UnboundedSender<AcpEvent>) {
+async fn read_loop(me: Arc<AcpClient>, stdout: ChildStdout, roots: SharedRoots, ev: mpsc::UnboundedSender<AcpEvent>) {
     let mut lines = BufReader::new(stdout).lines();
     while let Ok(Some(line)) = lines.next_line().await {
         let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
@@ -205,9 +197,9 @@ async fn read_loop(me: Arc<AcpClient>, stdout: ChildStdout, ws: Workspace, ev: m
         match (method, id) {
             // A request from the agent: answer it on its own task so streaming continues.
             (Some(method), Some(id)) => {
-                let (me, ws, ev) = (me.clone(), ws.clone(), ev.clone());
+                let (me, roots, ev) = (me.clone(), roots.clone(), ev.clone());
                 tokio::spawn(async move {
-                    let out = match handle(&me, &ws, &ev, &method, params).await {
+                    let out = match handle(&me, &roots, &ev, &method, params).await {
                         Ok(v) => json!({ "jsonrpc": "2.0", "id": id, "result": v }),
                         Err(e) => json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32603, "message": e.to_string() } }),
                     };
@@ -236,57 +228,8 @@ async fn read_loop(me: Arc<AcpClient>, stdout: ChildStdout, ws: Workspace, ev: m
     let _ = ev.send(AcpEvent::Exited);
 }
 
-fn pick(params: &Value, prefix: &str) -> Option<String> {
-    params["options"]
-        .as_array()?
-        .iter()
-        .find(|o| o["kind"].as_str().is_some_and(|k| k.starts_with(prefix)))
-        .and_then(|o| o["optionId"].as_str().map(String::from))
-}
-
-async fn handle(me: &AcpClient, ws: &Workspace, ev: &mpsc::UnboundedSender<AcpEvent>, method: &str, params: Value) -> Result<Value> {
-    let path = params["path"].as_str().unwrap_or_default().to_string();
-    let rel = |p: &str| ws.guard(p).map(|a| ws.rel(&a)).unwrap_or_else(|_| p.to_string());
-    let refuse = |reason: String| {
-        let _ = ev.send(AcpEvent::Refused { path: rel(&path), reason: reason.clone() });
-        anyhow!(reason)
-    };
-    match method {
-        "fs/read_text_file" => {
-            let mut text = ws.read(&path).map_err(|e| refuse(e.to_string()))?;
-            if let Some(line) = params["line"].as_u64() {
-                let limit = params["limit"].as_u64().map(|l| l as usize).unwrap_or(usize::MAX);
-                text = text.lines().skip(line.max(1) as usize - 1).take(limit).collect::<Vec<_>>().join("\n");
-            }
-            let _ = ev.send(AcpEvent::FileRead { path: rel(&path) });
-            Ok(json!({ "content": text }))
-        }
-        "fs/write_text_file" => {
-            if me.policy.read_only.load(Ordering::Relaxed) {
-                return Err(refuse("read-only mode: writes are refused".into()));
-            }
-            ws.write(&path, params["content"].as_str().unwrap_or_default()).map_err(|e| refuse(e.to_string()))?;
-            let _ = ev.send(AcpEvent::FileWritten { path: rel(&path) });
-            Ok(Value::Null)
-        }
-        "session/request_permission" => {
-            if me.policy.read_only.load(Ordering::Relaxed) {
-                let outcome = match pick(&params, "reject") {
-                    Some(id) => json!({ "outcome": "selected", "optionId": id }),
-                    None => json!({ "outcome": "cancelled" }),
-                };
-                return Ok(json!({ "outcome": outcome }));
-            }
-            if me.policy.auto_approve.load(Ordering::Relaxed) {
-                if let Some(id) = pick(&params, "allow_once").or_else(|| pick(&params, "allow")) {
-                    return Ok(json!({ "outcome": { "outcome": "selected", "optionId": id } }));
-                }
-            }
-            let (request_id, rx) = me.perms.register().await;
-            let _ = ev.send(AcpEvent::Permission { request_id, params });
-            let outcome = rx.await.unwrap_or_else(|_| json!({ "outcome": "cancelled" }));
-            Ok(json!({ "outcome": outcome }))
-        }
-        other => bail!("method not supported by psi-desktop: {other}"),
-    }
-}
+mod handle;
+mod review;
+use handle::handle;
+pub use review::{check_self_approver, in_git_repo, Decision, PermissionHub, ReviewState};
+pub(crate) use handle::lock;

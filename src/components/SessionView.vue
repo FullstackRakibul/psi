@@ -24,7 +24,7 @@ watch(() => JSON.stringify(app.timeline).length, () => nextTick(() => { if (feed
 
 <style scoped>
 .sess { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.h { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.h { display: flex; align-items: center; gap: 10px; padding: 10px 84px 10px 48px; border-bottom: 1px solid var(--line); }
 .h h2 { margin: 0; font-size: 15px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .star { color: var(--star); }
 .feed { flex: 1; }

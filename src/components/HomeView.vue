@@ -10,10 +10,10 @@ const ideas = ['Explain this project', 'Update the contact page leadership list'
   <section class="home">
     <div class="mid">
       <h1>What are we building, {{ app.userName }}?</h1>
-      <p v-if="!app.ws" class="muted">Open a folder first. Agents only ever see that folder.
-        <button class="btn pri" @click="app.openFolder()">Open folder</button></p>
+      <p v-if="!app.primary" class="muted">Add a folder first. Agents only ever see the folders you include.
+        <button class="btn pri" @click="app.addFolder()">Add folder</button></p>
       <Composer home />
-      <div v-if="app.ws" class="ideas">
+      <div v-if="app.primary" class="ideas">
         <button v-for="i in ideas" :key="i" class="chip" @click="app.send(i)">{{ i }}</button>
       </div>
     </div>

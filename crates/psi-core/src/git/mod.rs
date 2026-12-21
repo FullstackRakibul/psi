@@ -11,11 +11,16 @@ use serde::Serialize;
 use std::path::Path;
 
 pub mod log;
+mod model;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileChange {
+    /// Relative to its repository root, `/` separators.
     pub path: String,
+    /// Root id and absolute path, filled by [`changes_all`]; empty for one repo.
+    pub root: String,
+    pub abs: String,
     /// "A" added, "M" modified, "D" deleted.
     pub status: String,
     pub added: usize,
@@ -78,6 +83,20 @@ pub fn changes(root: &Path) -> Result<Vec<FileChange>> {
     patch_changes(&diff, false)
 }
 
+/// Changes of every included, git-tracked root, each tagged with its root id and
+/// absolute path. A root whose repository cannot be read is skipped.
+pub fn changes_all(roots: &crate::MultiRoot) -> Vec<FileChange> {
+    let mut out = Vec::new();
+    for r in roots.included().filter(|r| is_tracked(&r.info.path)) {
+        for mut c in changes(&r.info.path).unwrap_or_default() {
+            c.abs = crate::workspace::slash(&r.info.path.join(&c.path));
+            c.root = r.info.id.clone();
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Path of a delta with `/` separators.
 pub(crate) fn delta_path(delta: &git2::DiffDelta) -> String {
     delta
@@ -111,7 +130,7 @@ pub(crate) fn patch_changes(diff: &git2::Diff, mark_untracked: bool) -> Result<V
             git2::Delta::Deleted => "D",
             _ => "M",
         };
-        out.push(FileChange { path, status: status.into(), added, deleted });
+        out.push(FileChange { path, root: String::new(), abs: String::new(), status: status.into(), added, deleted });
     }
     Ok(out)
 }

@@ -1,9 +1,13 @@
 import { defineStore } from 'pinia'
 import { computed, reactive, ref } from 'vue'
 import { backend, type Backend, type OpenTarget } from '../lib/api'
-import type { AcpEvent, AgentConfig, Entry, FileChange, Item, PermMode, Session, Step, Tab, WorkspaceInfo } from '../lib/types'
+import { useNav } from './nav'
+import { useAgents } from './agents'
+import type { AcpEvent, Decision, Entry, FileChange, Item, PermMode, RootPatch, RootView, Session, Tab } from '../lib/types'
+import { applyEvent } from '../lib/events'
 
-type View = 'home' | 'session' | 'team' | 'automations' | 'customizations' | 'git'
+/** What the Chat view shows. The top-level tab lives in stores/nav.ts. */
+type View = 'home' | 'session' | 'team'
 export interface TeamMember { agentId: string; role: 'leader' | 'member'; sessionId?: string }
 export interface Team { id: string; name: string; members: TeamMember[] }
 type RightTab = 'changes' | 'files' | 'browser' | 'terminal'
@@ -15,18 +19,19 @@ export const useApp = defineStore('app', () => {
   let api!: Backend
   const ready = ref(false)
   const real = ref(false)
-  const ws = ref<WorkspaceInfo | null>(null)
+  /** Folders in the context; `primary` is the first included one (the agent's cwd). */
+  const roots = ref<RootView[]>([])
   const tree = ref<Entry[]>([])
   const changes = ref<FileChange[]>([])
   const sessions = ref<Session[]>([])
-  const agents = ref<AgentConfig[]>([])
+  const agents = computed(() => useAgents().runnable)
   const items = reactive<Record<string, Item[]>>({})
   const running = reactive<Record<string, boolean>>({})
   const currentId = ref<string | null>(null)
   const view = ref<View>('home')
-  const right = ref<RightTab>(load('psi.right', 'files'))
+  const right = ref<RightTab>(load<RightTab>('psi.right', 'files') === 'changes' ? 'files' : load<RightTab>('psi.right', 'files'))
   const showSide = ref(true)
-  const showRight = ref(true)
+  const showRight = ref(false)
   const agentId = ref<string>(load('psi.agent', 'pandulipi'))
   const perm = ref<PermMode>(load('psi.perm', 'ask'))
   const userName = ref<string>(load('psi.name', 'KAKAROT'))
@@ -45,6 +50,11 @@ export const useApp = defineStore('app', () => {
   const draftAppend = ref<string | null>(null)
   const openWith = ref<OpenTarget>(load('psi.openWith', 'vscode'))
 
+  const included = computed(() => roots.value.filter(r => r.included))
+  const primary = computed(() => included.value[0] ?? null)
+  const rootOf = (abs: string) => roots.value.find(r => abs === r.path || abs.startsWith(r.path + '/')) ?? null
+  /** "label/rel" for display; files are identified by absolute path. */
+  const shortPath = (abs: string) => { const r = rootOf(abs); return r ? `${r.label}/${abs.slice(r.path.length + 1)}` : abs }
   const team = computed(() => teams.value.find(t => t.id === teamId.value) ?? null)
   const current = computed(() => sessions.value.find(s => s.id === currentId.value) ?? null)
   const timeline = computed(() => (currentId.value ? items[currentId.value] ?? [] : []))
@@ -57,33 +67,51 @@ export const useApp = defineStore('app', () => {
   async function init() {
     api = await backend
     real.value = api.real
-    agents.value = await api.listAgents()
+    await useAgents().load()
     sessions.value = await api.listSessions()
     keyPrefix.value = (await api.oddityStatus()).keyPrefix
     await api.setPolicy(perm.value)
+    roots.value = await api.listRoots()
+    // v1 kept one folder in localStorage: bring it into the context once.
     const last = load<string | null>('psi.folder', null)
-    if (last) await openFolder(last)
-    else if (!api.real) await openFolder('D:/alpha/kotha')
+    if (last && !roots.value.length) roots.value = (await guard(api.addRoot(last))) ?? []
+    try { localStorage.removeItem('psi.folder') } catch { /* ignore */ }
+    await refreshChanges()
     ready.value = true
   }
 
-  async function openFolder(path?: string) {
+  /** Pick a folder and add it to the context. */
+  async function addFolder(path?: string, role?: string) {
     const p = path ?? (await api.pickFolder())
     if (!p) return
-    const info = await guard(api.openWorkspace(p))
-    if (!info) return
-    ws.value = info; tree.value = info.tree; keep('psi.folder', p)
-    tabs.value = []; activeTab.value = null
+    const list = await guard(api.addRoot(p, role)); if (!list) return
+    roots.value = list
     await refreshChanges()
+  }
+  async function removeFolder(id: string) {
+    const r = roots.value.find(x => x.id === id)
+    const list = await guard(api.removeRoot(id)); if (!list) return
+    roots.value = list
+    if (r) closeUnder(r.path)
+    await refreshChanges()
+  }
+  async function updateFolder(id: string, patch: RootPatch) {
+    const list = await guard(api.updateRoot(id, patch)); if (!list) return
+    roots.value = list
+    await refreshChanges()
+  }
+  /** Close tabs of files under `dir` (a folder that left the context). */
+  function closeUnder(dir: string) {
+    tabs.value = tabs.value.filter(t => !t.path.startsWith(dir + '/'))
+    if (!tabs.value.some(t => t.id === activeTab.value)) activeTab.value = tabs.value.at(-1)?.id ?? null
   }
 
   async function refreshChanges() {
-    if (!ws.value) return
     tree.value = await api.tree()
     changes.value = (await guard(api.changes())) ?? []
   }
 
-  async function track() { await guard(api.trackChanges()); if (ws.value) ws.value.tracked = true; await refreshChanges() }
+  async function track(root: string) { await guard(api.trackChanges(root)); roots.value = await api.listRoots(); await refreshChanges() }
 
   // ----- tabs and files -----
   async function openFile(path: string, kind: Tab['kind'] = 'file') {
@@ -136,15 +164,9 @@ export const useApp = defineStore('app', () => {
 
   // ----- sessions -----
   function setRight(t: RightTab) { right.value = t; showRight.value = true; keep('psi.right', t) }
-  /** The Git view fills the centre; pressing Git again goes back to where you were. */
-  let beforeGit: View = 'home'
-  function toggleGit() {
-    if (view.value === 'git') { view.value = beforeGit; return }
-    beforeGit = view.value; view.value = 'git'
-  }
-  function newSession() { currentId.value = null; view.value = 'home' }
+  function newSession() { currentId.value = null; view.value = 'home'; useNav().go('chat') }
   async function openSession(id: string) {
-    currentId.value = id; view.value = 'session'
+    currentId.value = id; view.value = 'session'; useNav().go('chat')
     if (!items[id]) await loadItems(id)
   }
   async function setPerm(m: PermMode) { perm.value = m; keep('psi.perm', m); await api.setPolicy(m) }
@@ -153,7 +175,7 @@ export const useApp = defineStore('app', () => {
 
   /** Start a session from the home composer, or continue the current one. */
   async function send(text: string) {
-    text = text.trim(); if (!text || !ws.value) return
+    text = text.trim(); if (!text || !primary.value) return
     let s = current.value
     if (!s || view.value !== 'session') {
       const created = await guard(api.createSession(text.slice(0, 48), agentId.value)); if (!created) return
@@ -177,7 +199,10 @@ export const useApp = defineStore('app', () => {
       sessions.value = await api.listSessions()
       await refreshChanges()
     }
+    const next = followUp[sid]; delete followUp[sid]
+    if (next) await sendTo(s, next)
   }
+  const followUp: Record<string, string> = {}
   async function cancel() {
     const sid = view.value === 'team' ? team.value?.members[teamTarget.value]?.sessionId : currentId.value
     if (sid) await api.cancel(sid)
@@ -186,8 +211,8 @@ export const useApp = defineStore('app', () => {
   // ----- teams: one session (and one agent process) per member -----
   const saveTeams = () => keep('psi.teams', teams.value)
   async function openTeam(id: string) {
-    teamId.value = id; view.value = 'team'; teamTarget.value = 0
-    const t = team.value; if (!t || !ws.value) return
+    teamId.value = id; view.value = 'team'; teamTarget.value = 0; useNav().go('chat')
+    const t = team.value; if (!t || !primary.value) return
     waking.value = true
     for (const m of t.members) {
       if (m.sessionId && sessions.value.some(s => s.id === m.sessionId)) { if (!items[m.sessionId]) await loadItems(m.sessionId); continue }
@@ -219,43 +244,24 @@ export const useApp = defineStore('app', () => {
     const s = sessions.value.find(x => x.id === m.sessionId); if (s) await sendTo(s, text.trim())
   }
 
-  function stepsOf(list: Item[]): Step[] {
-    const last = list.at(-1)
-    if (last?.t === 'steps') return last.steps
-    const g: Item = { t: 'steps', steps: [], open: true }; list.push(g); return g.steps
-  }
   function onEvent(sid: string, e: AcpEvent) {
     const list = (items[sid] ??= [])
-    if (e.type === 'update') {
-      const u = e.update
-      const text = u.content?.text ?? ''
-      switch (u.sessionUpdate) {
-        case 'agent_message_chunk': {
-          const last = list.at(-1)
-          if (last?.t === 'agent' && !last.done) last.text += text
-          else list.push({ t: 'agent', text, done: false })
-          break
-        }
-        case 'agent_thought_chunk': {
-          const last = list.at(-1)
-          if (last?.t === 'thought') last.text += text; else list.push({ t: 'thought', text })
-          break
-        }
-        case 'tool_call': stepsOf(list).push({ id: u.toolCallId, title: u.title ?? u.kind ?? 'Tool', status: u.status ?? 'pending' }); break
-        case 'tool_call_update': {
-          for (const it of list) if (it.t === 'steps') { const st = it.steps.find(x => x.id === u.toolCallId); if (st) { st.status = u.status ?? st.status; if (u.title) st.title = u.title } }
-          break
-        }
-        case 'plan': list.push({ t: 'note', level: 'info', text: 'Plan: ' + (u.entries ?? []).map((x: any) => x.content).join(' → ') }); break
-      }
-    } else if (e.type === 'permission') list.push({ t: 'perm', requestId: e.requestId, params: e.params })
-    else if (e.type === 'fileWritten') { void reloadFile(e.path); void refreshChanges() }
-    else if (e.type === 'refused') list.push({ t: 'note', level: 'warn', text: `Refused ${e.path}: ${e.reason}` })
-    else if (e.type === 'exited') list.push({ t: 'note', level: 'error', text: 'The agent process stopped.' })
+    applyEvent(list, e, {
+      fileWritten: p => { void reloadFile(p); void refreshChanges() },
+      selfApproves: () => {
+        const agent = sessions.value.find(s => s.id === sid)?.agent ?? '', key = 'psi.warned.' + agent
+        if (localStorage.getItem(key)) return
+        localStorage.setItem(key, '1')
+        list.push({ t: 'note', level: 'warn', text: `${agentName(agent)} approves its own edits: it wrote without asking. psi lets it write only in git-tracked folders, so every change can be reverted in Changes.` })
+      },
+    })
   }
-  async function answer(item: Extract<Item, { t: 'perm' }>, optionId: string | null, label: string) {
+  /** Request changes refuses the edit; the note goes to the agent once the turn ends. */
+  async function answer(item: Extract<Item, { t: 'perm' }>, decision: Decision | null, label: string, note = '') {
     item.answer = label
-    await api.answerPermission(item.requestId, optionId)
+    const sid = Object.keys(items).find(k => items[k].includes(item))
+    if (decision === 'requestChanges' && note.trim() && sid) followUp[sid] = note.trim()
+    await api.answerPermission(item.requestId, decision)
   }
 
   // ----- settings -----
@@ -265,9 +271,9 @@ export const useApp = defineStore('app', () => {
   function setOddityUrl(u: string) { oddityUrl.value = u; keep('psi.oddity', u) }
 
   return {
-    ready, real, ws, tree, changes, sessions, agents, items, running, currentId, view, right, showSide, showRight, agentId, perm,
+    ready, real, roots, included, primary, rootOf, shortPath, tree, changes, sessions, agents, items, running, currentId, view, right, showSide, showRight, agentId, perm,
     userName, oddityUrl, keyPrefix, tabs, activeTab, texts, error, current, timeline, agentName,
-    init, openFolder, draftAppend, openWith, renamePath, deletePath, openIn, addToChat, teams, team, teamId, teamTarget, teamLayout, waking, openTeam, createTeam, addMember, removeMember, sendTeam, refreshChanges, track, openFile, closeTab, edit, save, revert, fileDiff, setRight, toggleGit, newSession, openSession,
+    init, addFolder, removeFolder, updateFolder, draftAppend, openWith, renamePath, deletePath, openIn, addToChat, teams, team, teamId, teamTarget, teamLayout, waking, openTeam, createTeam, addMember, removeMember, sendTeam, refreshChanges, track, openFile, closeTab, edit, save, revert, fileDiff, setRight, newSession, openSession,
     setPerm, setAgent, markDone, send, cancel, answer, setKey, testModels, setName, setOddityUrl,
   }
 })

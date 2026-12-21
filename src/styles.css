@@ -1,28 +1,7 @@
-/* psi-desktop design tokens. Dark first (like VS Code / AionUi), light follows the OS. */
-:root {
-  color-scheme: light dark;
-  --bg: light-dark(#f5f5f7, #181818);
-  --side: light-dark(#ececf0, #1f1f1f);
-  --panel: light-dark(#f0f0f3, #1c1c1c);
-  --card: light-dark(#ffffff, #252526);
-  --el: light-dark(#e4e4ea, #2d2d30);
-  --el2: light-dark(#d8d8e0, #37373d);
-  --line: light-dark(#dcdce2, #2f2f33);
-  --ink: light-dark(#1b1b1f, #e6e6e6);
-  --mut: light-dark(#5e5e69, #a0a0a8);
-  --dim: light-dark(#8a8a95, #6f6f78);
-  --acc: light-dark(#2f63d6, #4d9cf6);
-  --star: light-dark(#c2552f, #e07a52);
-  --ok: light-dark(#2f7a34, #73c991);
-  --bad: light-dark(#c0362c, #f1707b);
-  --warn: light-dark(#9a6400, #e2c08d);
-  --addbg: light-dark(#e3f4e3, #1f3324);
-  --delbg: light-dark(#fbe5e5, #3b2326);
-  --mono: 'JetBrains Mono', 'Cascadia Code', Consolas, ui-monospace, monospace;
-}
+/* Base element styles. Colours and fonts come from theme/tokens.css. */
 * { box-sizing: border-box; min-width: 0; }
 html, body, #app { height: 100%; margin: 0; }
-body { background: var(--bg); color: var(--ink); font: 14px/1.5 'Segoe UI Variable', 'Segoe UI', Inter, system-ui, sans-serif; overflow: hidden; }
+body { background: var(--bg); color: var(--ink); font: 14px/1.5 var(--font); overflow: hidden; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
@@ -30,8 +9,11 @@ code, pre, .mono { font-family: var(--mono); }
 .ib { width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 6px; background: transparent; color: var(--mut); }
 .ib:hover { background: var(--el); color: var(--ink); }
 .ib.on { color: var(--ink); background: var(--el); }
-.btn { border: 1px solid var(--line); background: var(--el); border-radius: 6px; padding: 5px 12px; font-size: 13px; font-weight: 600; min-height: 32px; }
-.btn.pri { background: var(--acc); border-color: var(--acc); color: #fff; }
+.btn { border: 1px solid var(--line); background: var(--subtle); border-radius: var(--radius); padding: 5px 12px; font-size: 13px; font-weight: 600; min-height: 32px; }
+.btn:hover:not(:disabled) { background: var(--hover); }
+.btn.pri { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+.btn.pri:hover:not(:disabled) { filter: brightness(1.06); background: var(--primary); }
+.btn.danger { background: var(--danger); border-color: var(--danger); color: var(--on-accent); }
 .btn:disabled { opacity: .45; cursor: default; }
 .chip { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: var(--mut); padding: 3px 8px; border-radius: 6px; font-size: 13px; }
 .chip:hover { background: var(--el); color: var(--ink); }
@@ -40,4 +22,6 @@ code, pre, .mono { font-family: var(--mono); }
 .scroll { overflow: auto; }
 kbd { font: 11px var(--mono); background: var(--el); border-radius: 4px; padding: 1px 5px; }
 select { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
+@keyframes psi-fade { from { opacity: 0; } }
+.fade { animation: psi-fade var(--fade) ease-out; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

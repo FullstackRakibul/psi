@@ -4,6 +4,7 @@
 // pane at a time. Keys work only while no text field has focus.
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useApp } from '../../stores/app'
+import { useNav } from '../../stores/nav'
 import { useGit, type Panel } from '../../stores/git'
 import BranchList from './BranchList.vue'
 import ChangesList from './ChangesList.vue'
@@ -14,6 +15,7 @@ import StashList from './StashList.vue'
 
 const app = useApp()
 const git = useGit()
+const nav = useNav()
 const root = ref<HTMLElement | null>(null)
 const search = ref<HTMLInputElement | null>(null)
 const narrow = ref(false)
@@ -59,7 +61,7 @@ function activate() {
 }
 
 function onKey(e: KeyboardEvent) {
-  if (app.view !== 'git' || e.ctrlKey || e.metaKey || e.altKey) return
+  if (nav.tab !== 'changes' || nav.changesTab !== 'commits' || e.ctrlKey || e.metaKey || e.altKey) return
   if (typing()) {
     if (e.key === 'Escape' && document.activeElement === search.value) { git.query = ''; search.value?.blur() }
     return
@@ -88,7 +90,10 @@ onUnmounted(() => { removeEventListener('keydown', onKey); ro?.disconnect() })
 <template>
   <div ref="root" class="gv" :class="{ narrow, ['p-' + git.pane]: narrow }">
     <header class="bar">
-      <b class="title">Git</b>
+      <select v-if="git.repos.length > 1" :value="git.root ?? ''" aria-label="Folder" class="repo" @change="git.setRoot(($event.target as HTMLSelectElement).value)">
+        <option v-for="r in git.repos" :key="r.id" :value="r.id">{{ r.label }}</option>
+      </select>
+      <b v-else class="title">{{ git.repos[0]?.label ?? 'Git' }}</b>
       <span class="branch" title="Current branch"><span class="dot" />{{ head }}</span>
       <span v-if="stateNote" class="state">{{ stateNote }}</span>
       <span class="grow" />
@@ -101,9 +106,9 @@ onUnmounted(() => { removeEventListener('keydown', onKey); ro?.disconnect() })
     </header>
 
     <div v-if="git.notRepo" class="empty">
-      <p>This folder is not a git repository.</p>
-      <p class="dim">Track changes creates one with a baseline commit, so the graph has something to show.</p>
-      <button class="btn pri" @click="app.track().then(() => git.refresh())">Track changes</button>
+      <p>No included folder is a git repository.</p>
+      <p class="dim">Track changes on a folder creates one with a baseline commit, so the graph has something to show.</p>
+      <button v-for="r in app.included" :key="r.id" class="btn pri" @click="app.track(r.id).then(() => git.refresh())">Track {{ r.label }}</button>
     </div>
 
     <div v-else class="main">
@@ -152,6 +157,7 @@ onUnmounted(() => { removeEventListener('keydown', onKey); ro?.disconnect() })
 .gv { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
 .bar { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--line); flex: none; }
 .title { font-size: 14px; }
+.repo { font-weight: 600; }
 .branch { display: inline-flex; align-items: center; gap: 6px; font: 600 12px var(--mono); color: var(--mut); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--acc); }
 .state { font-size: 12px; color: var(--warn); }
@@ -168,7 +174,7 @@ onUnmounted(() => { removeEventListener('keydown', onKey); ro?.disconnect() })
 .lists section { border-bottom: 1px solid var(--line); }
 h4 { margin: 0; padding: 8px 12px 4px; font-size: 12px; font-weight: 600; display: flex; gap: 6px; align-items: center; cursor: pointer; color: var(--mut); }
 section.act > h4 { color: var(--ink); }
-section.act > h4 kbd, .graphPane.act .k3 { background: var(--acc); color: #fff; }
+section.act > h4 kbd, .graphPane.act .k3 { background: var(--acc); color: var(--on-accent); }
 .graphPane { display: flex; flex-direction: column; min-height: 0; border-bottom: 1px solid var(--line); }
 .tools { display: flex; gap: 8px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--line); flex: none; }
 .k3 { cursor: pointer; }

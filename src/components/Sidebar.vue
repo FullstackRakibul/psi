@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useApp } from '../stores/app'
+import { useNav } from '../stores/nav'
 import { ago } from '../lib/diff'
 import type { Session } from '../lib/types'
 
 const app = useApp()
+const nav = useNav()
 const q = ref('')
 const searching = ref(false)
 const showDone = ref(false)
@@ -18,7 +20,7 @@ function makeTeam() { if (teamName.value.trim()) app.createTeam(teamName.value.t
 const groups = computed(() => {
   const by: Record<string, Session[]> = {}
   for (const s of filtered.value.filter(s => s.status === 'active')) (by[s.project || 'Chats'] ??= []).push(s)
-  return Object.entries(by).sort(([a], [b]) => (a === app.ws?.name ? -1 : b === app.ws?.name ? 1 : a.localeCompare(b)))
+  return Object.entries(by).sort(([a], [b]) => (a === app.primary?.label ? -1 : b === app.primary?.label ? 1 : a.localeCompare(b)))
 })
 const done = computed(() => filtered.value.filter(s => s.status === 'done'))
 const steps = [
@@ -28,7 +30,7 @@ const steps = [
   { t: 'Run two agents at once', d: 'Open a second session with another agent on the same folder.' },
   { t: 'Add your Oddity key', d: 'One odd_… key; provider keys stay on the server.' },
 ]
-const doneSteps = computed(() => [!!app.ws, app.sessions.length > 0, !!app.ws?.tracked, app.sessions.length > 1, !!app.keyPrefix])
+const doneSteps = computed(() => [!!app.primary, app.sessions.length > 0, app.included.some(r => r.tracked), app.sessions.length > 1, !!app.keyPrefix])
 function hideGuide() { guide.value = false; try { localStorage.setItem('psi.guide', 'hidden') } catch { /* ignore */ } }
 </script>
 
@@ -36,9 +38,13 @@ function hideGuide() { guide.value = false; try { localStorage.setItem('psi.guid
   <aside class="side">
     <nav class="top">
       <button class="row" :class="{ on: app.view === 'home' }" @click="app.newSession()"><span class="ic">＋</span><span class="t">New session</span><kbd>Ctrl</kbd><kbd>N</kbd></button>
-      <button class="row" :class="{ on: app.view === 'automations' }" @click="app.view = 'automations'"><span class="ic">◷</span><span class="t">Automations</span></button>
-      <button class="row" :class="{ on: app.view === 'customizations' }" @click="app.view = 'customizations'"><span class="ic dot">●</span><span class="t">Customizations</span></button>
     </nav>
+
+    <div class="head"><b>Included folders</b><button class="ib" title="Manage folders" @click="nav.go('context')">⚙</button></div>
+    <div class="teams">
+      <button v-for="r in app.roots" :key="r.id" class="row" :class="{ off: !r.included }" :title="r.path" @click="nav.go('context')"><span class="ic">{{ r.included ? '▣' : '▢' }}</span><span class="t">{{ r.label }}</span><span class="dim cnt">{{ r.role || (r.tracked ? 'git' : 'untracked') }}</span></button>
+      <button class="row" @click="app.addFolder()"><span class="ic">＋</span><span class="t">Add folder</span></button>
+    </div>
 
     <div class="head"><b>Teams</b><button class="ib" title="New team" @click="naming = !naming">＋</button></div>
     <form v-if="naming" class="tf" @submit.prevent="makeTeam"><input v-model="teamName" class="search" placeholder="Team name" aria-label="Team name" /></form>
@@ -86,6 +92,7 @@ function hideGuide() { guide.value = false; try { localStorage.setItem('psi.guid
 .row { display: flex; align-items: center; gap: 10px; border: 0; background: transparent; padding: 6px 8px; border-radius: 6px; text-align: left; min-height: 34px; }
 .row:hover, .row.on { background: var(--el); }
 .row .t { flex: 1; }
+.row.off .t { color: var(--faint); text-decoration: line-through; }
 .ic { width: 16px; text-align: center; color: var(--mut); flex: none; }
 .dot { color: var(--acc); font-size: 10px; }
 .head { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px 4px 14px; }
@@ -110,6 +117,6 @@ function hideGuide() { guide.value = false; try { localStorage.setItem('psi.guid
 .g { display: flex; gap: 10px; padding: 6px 0; }
 .g p { margin: 2px 0 0; font-size: 12.5px; color: var(--mut); }
 .ck { width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid var(--dim); flex: none; display: grid; place-items: center; font-size: 11px; margin-top: 2px; }
-.g.ok .ck { background: var(--ok); border-color: var(--ok); color: #fff; }
+.g.ok .ck { background: var(--ok); border-color: var(--ok); color: var(--on-primary); }
 .g.ok b { color: var(--mut); text-decoration: line-through; }
 </style>

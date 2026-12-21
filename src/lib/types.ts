@@ -1,16 +1,33 @@
 // Shapes shared with the Rust side (psi-core serialises them in camelCase).
 
-export interface Entry { path: string; isDir: boolean; locked: boolean }
-export interface WorkspaceInfo { name: string; root: string; tracked: boolean; tree: Entry[] }
+/** `path` is absolute with `/` separators: the id of a file everywhere in the UI. */
+export interface Entry { root: string; path: string; rel: string; isDir: boolean; locked: boolean }
+/** A folder in the context. */
+export interface RootView { id: string; path: string; label: string; role: string; included: boolean; readOnly: boolean; tracked: boolean }
+export type RootPatch = Partial<Pick<RootView, 'label' | 'role' | 'included' | 'readOnly'>>
 /** '?' marks an untracked file (Git view only; Changes shows it as 'A'). */
-export interface FileChange { path: string; status: 'A' | 'M' | 'D' | '?'; added: number; deleted: number }
+export interface FileChange {
+  /** Relative to its repository; `abs` is the file's id. `root` and `abs` are empty in the Git view. */
+  path: string; root: string; abs: string; status: 'A' | 'M' | 'D' | '?'; added: number; deleted: number
+}
 export interface DiffLine { kind: ' ' | '+' | '-'; old: number | null; new: number | null; text: string }
 export interface Session {
   id: string; project: string; title: string; agent: string
   status: 'active' | 'done'; created: number; updated: number; added: number; deleted: number
 }
-export interface AgentConfig { id: string; name: string; command: string; args: string[] }
+export type Route = 'oddity' | 'own' | 'both'
+export interface Launch { program: string; args: string[]; env: Record<string, string> }
+/** One card of the Agents view, merged in psi-core (registry, starter table, agents.json, installs). */
+export interface AgentCard {
+  id: string; name: string; description: string; version: string | null; license: string; free: boolean; route: Route
+  icon: string | null; website: string | null; source: 'registry' | 'starter' | 'custom'
+  install: 'npx' | 'uvx' | 'binary' | 'manual' | 'unavailable'; installed: boolean; update: boolean
+  selfApproves: boolean; terminal: boolean; hint: string | null; launch: Launch | null
+}
+export interface AgentList { cards: AgentCard[]; notice: string | null }
 export type PermMode = 'ask' | 'auto' | 'read'
+/** A review card's answer (psi-core's Decision). */
+export type Decision = 'approve' | 'approveChat' | 'requestChanges' | 'deny'
 
 /** ACP permission option, as the agent sends it. */
 export interface PermOption { optionId: string; name: string; kind: string }
@@ -22,6 +39,8 @@ export type AcpEvent =
   | { type: 'fileRead'; path: string }
   | { type: 'fileWritten'; path: string }
   | { type: 'refused'; path: string; reason: string }
+  /** Once per chat: the agent wrote without asking; psi-core now limits it to git-tracked folders. */
+  | { type: 'selfApproves' }
   | { type: 'stderr'; line: string }
   | { type: 'exited' }
 

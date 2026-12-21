@@ -105,7 +105,7 @@ circle { fill: var(--bg); stroke-width: 2; }
 .c.sel circle:not(.head) { fill: var(--el2); }
 .refs { display: flex; align-items: center; gap: 4px; overflow: hidden; }
 .ref { height: 20px; font: 600 11px/18px var(--mono); padding: 0 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--mut); overflow: hidden; text-overflow: ellipsis; max-width: 140px; flex: none; }
-.ref.head { background: var(--acc); border-color: var(--acc); color: #fff; }
+.ref.head { background: var(--acc); border-color: var(--acc); color: var(--on-accent); }
 .ref.local { border-color: var(--acc); color: var(--acc); }
 .ref.remote { color: var(--dim); }
 .ref.tag { border-color: var(--warn); color: var(--warn); }

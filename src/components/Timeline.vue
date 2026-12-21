@@ -19,7 +19,7 @@ const dot: Record<string, string> = { completed: 'ok', failed: 'bad', in_progres
       <div v-else-if="it.t === 'steps'" class="steps">
         <button class="tog" :aria-expanded="it.open" @click="it.open = !it.open">☷ View steps · {{ it.steps.length }} {{ it.open ? '▾' : '▸' }}</button>
         <div v-if="it.open" class="list">
-          <div v-for="s in it.steps" :key="s.id" class="step"><i :class="dot[s.status]" />{{ s.title }}</div>
+          <div v-for="s in it.steps" :key="s.id" class="step"><i :class="dot[s.status]" /><span>{{ s.title }}</span><code v-if="s.detail" class="where">{{ app.shortPath(s.detail) }}</code></div>
         </div>
       </div>
       <QuestionCard v-else-if="it.t === 'perm'" :item="it" />
@@ -42,6 +42,7 @@ const dot: Record<string, string> = { completed: 'ok', failed: 'bad', in_progres
 .list { margin-top: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 4px 6px; }
 .step { display: flex; align-items: center; gap: 9px; padding: 6px; font-size: 13px; color: var(--mut); }
 .step i { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); flex: none; }
+.where { font-size: 11.5px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .step i.ok { background: var(--ok); } .step i.bad { background: var(--bad); } .step i.run { background: var(--star); animation: p 1s infinite; }
 @keyframes p { 50% { opacity: .3; } }
 .note { margin: 0; font-size: 13px; padding: 8px 10px; border-radius: 8px; background: var(--card); border: 1px solid var(--line); }

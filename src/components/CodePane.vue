@@ -56,6 +56,7 @@ watch(() => tab.value && app.texts[tab.value.path]?.text, txt => {
 })
 onBeforeUnmount(() => view.value?.destroy())
 const name = (p: string) => p.split('/').pop()
+const short = (p: string) => app.shortPath(p)
 const mode = ref<'source' | 'preview'>('source')
 const previewable = computed(() => !!tab.value && tab.value.kind === 'file' && /\.(md|html?)$/.test(tab.value.path))
 watch(() => app.activeTab, () => { mode.value = 'source' })
@@ -71,7 +72,7 @@ watch(() => app.activeTab, () => { mode.value = 'source' })
     </div>
     <div v-if="tab" class="bar">
       <div v-if="previewable" class="seg"><button :class="{ on: mode === 'source' }" @click="mode = 'source'">Source</button><button :class="{ on: mode === 'preview' }" @click="mode = 'preview'">Preview</button></div>
-      <span class="path dim">{{ tab.path }}</span>
+      <span class="path dim" :title="tab.path">{{ short(tab.path) }}</span>
       <button v-if="tab.kind === 'file'" class="chip" :disabled="!app.texts[tab.path]?.dirty" @click="app.save(tab.path)">Save <kbd>Ctrl S</kbd></button>
       <button v-if="tab.kind === 'diff'" class="chip" @click="app.openFile(tab.path)">Open file</button>
     </div>

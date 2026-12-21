@@ -1,0 +1,90 @@
+/* psi-desktop v2 design tokens: GitHub Light and Dracula.
+   The theme is html[data-theme], set by stores/theme.ts (Light · Dracula · System).
+   Components use only these variables. */
+
+:root, html[data-theme='light'] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --subtle: #f6f8fa;
+  --border: #d1d9e0;
+  --fg: #1f2328;
+  --muted: #59636e;
+  --faint: #818b98;
+  --accent: #0969da;
+  --on-accent: #ffffff;
+  --primary: #1f883d;
+  --on-primary: #ffffff;
+  --danger: #d1242f;
+  --attention: #9a6700;
+  --done: #8250df;
+  --add-bg: #dafbe1;
+  --del-bg: #ffebe9;
+  --hover: rgba(129, 139, 152, .12);
+  --selected: rgba(129, 139, 152, .22);
+  --accent-bg: rgba(9, 105, 218, .1);
+  --shadow: 0 8px 24px rgba(140, 149, 159, .25);
+  /* Two-colour monogram tiles cycle through these pairs. */
+  --tile-1: #0969da; --tile-1-bg: #ddf4ff;
+  --tile-2: #1f883d; --tile-2-bg: #dafbe1;
+  --tile-3: #8250df; --tile-3-bg: #fbefff;
+  --tile-4: #bc4c00; --tile-4-bg: #fff1e5;
+  --tile-5: #bf3989; --tile-5-bg: #ffeff7;
+  --tile-6: #1b7c83; --tile-6-bg: #d8f7f5;
+}
+
+html[data-theme='dracula'] {
+  color-scheme: dark;
+  --bg: #282a36;
+  --subtle: #21222c;
+  --border: #44475a;
+  --fg: #f8f8f2;
+  --muted: #b6b9d6;
+  --faint: #8b90b5;
+  --accent: #bd93f9;
+  --on-accent: #282a36;
+  --primary: #50fa7b;
+  --on-primary: #282a36;
+  --danger: #ff5555;
+  --attention: #f1fa8c;
+  --done: #ff79c6;
+  --add-bg: rgba(80, 250, 123, .14);
+  --del-bg: rgba(255, 85, 85, .16);
+  --cyan: #8be9fd;
+  --orange: #ffb86c;
+  --comment: #6272a4;
+  --hover: rgba(98, 114, 164, .22);
+  --selected: rgba(98, 114, 164, .4);
+  --accent-bg: rgba(189, 147, 249, .16);
+  --shadow: 0 8px 24px rgba(0, 0, 0, .45);
+  --tile-1: #bd93f9; --tile-1-bg: rgba(189, 147, 249, .18);
+  --tile-2: #50fa7b; --tile-2-bg: rgba(80, 250, 123, .14);
+  --tile-3: #ff79c6; --tile-3-bg: rgba(255, 121, 198, .16);
+  --tile-4: #ffb86c; --tile-4-bg: rgba(255, 184, 108, .16);
+  --tile-5: #8be9fd; --tile-5-bg: rgba(139, 233, 253, .14);
+  --tile-6: #f1fa8c; --tile-6-bg: rgba(241, 250, 140, .12);
+}
+
+:root {
+  --radius: 6px;
+  --font: 'Mona Sans', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+  --mono: 'JetBrains Mono', 'Cascadia Code', Consolas, ui-monospace, monospace;
+  --fade: 120ms;
+
+  /* v1 names, kept as aliases so every component follows the theme. */
+  --side: var(--subtle);
+  --panel: var(--subtle);
+  --card: var(--bg);
+  --el: var(--hover);
+  --el2: var(--selected);
+  --line: var(--border);
+  --ink: var(--fg);
+  --mut: var(--muted);
+  --dim: var(--faint);
+  --acc: var(--accent);
+  --star: var(--done);
+  --ok: var(--primary);
+  --bad: var(--danger);
+  --warn: var(--attention);
+  --addbg: var(--add-bg);
+  --delbg: var(--del-bg);
+}

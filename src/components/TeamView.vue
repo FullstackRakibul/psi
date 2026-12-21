@@ -62,11 +62,11 @@ function add(e: Event) { const v = (e.target as HTMLSelectElement).value; if (v)
 .grow { flex: 1; }
 .seg { display: flex; background: var(--el); border-radius: 8px; padding: 3px; }
 .seg button { border: 0; background: transparent; color: var(--mut); width: 30px; height: 26px; border-radius: 6px; }
-.seg button.on { background: var(--acc); color: #fff; }
+.seg button.on { background: var(--acc); color: var(--on-accent); }
 .members { display: flex; gap: 8px; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .pill { display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--line); background: var(--card); border-radius: 99px; padding: 3px 12px 3px 4px; font-weight: 500; position: relative; }
 .pill.on { border-color: var(--acc); box-shadow: 0 0 0 1px var(--acc); }
-.av { width: 24px; height: 24px; border-radius: 50%; background: var(--star); color: #fff; display: grid; place-items: center; font-size: 12px; font-weight: 700; flex: none; }
+.av { width: 24px; height: 24px; border-radius: 50%; background: var(--star); color: var(--on-accent); display: grid; place-items: center; font-size: 12px; font-weight: 700; flex: none; }
 .av.big { width: 46px; height: 46px; font-size: 18px; border: 3px solid var(--bg); margin-left: -10px; }
 .crown { color: var(--warn); }
 .live { width: 7px; height: 7px; border-radius: 50%; background: var(--acc); animation: p 1s infinite; }

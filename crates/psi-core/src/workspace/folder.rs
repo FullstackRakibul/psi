@@ -1,21 +1,25 @@
-//! The open project folder. Every path the UI or an agent asks for goes through
-//! [`Workspace::guard`]: it must resolve inside the root, and `.env*` files and
-//! the `.git` folder are never readable or writable.
+//! One project folder. [`Folder::guard`] resolves a path inside it; `.env*` files
+//! and the `.git` folder are never readable or writable. Several folders together
+//! are a [`super::MultiRoot`].
 
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, Clone)]
-pub struct Workspace {
+pub struct Folder {
     root: PathBuf,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
-    /// Path relative to the root, with `/` separators on every OS.
+    /// Id of the root folder this entry belongs to (empty for a lone [`Folder`]).
+    pub root: String,
+    /// Absolute path with `/` separators: the id the UI and agents use.
     pub path: String,
+    /// Path relative to its root, with `/` separators on every OS.
+    pub rel: String,
     pub is_dir: bool,
     /// `.env*` files: shown in the tree, never opened.
     pub locked: bool,
@@ -42,7 +46,40 @@ fn plain(p: PathBuf) -> PathBuf {
     p
 }
 
-impl Workspace {
+/// Normalise `.` and `..` without touching the disk, then canonicalise the
+/// nearest existing ancestor so symlinks cannot point outside a root. A relative
+/// `p` is taken against `base`. Works for paths that do not exist yet.
+pub fn resolve(base: &Path, p: &Path) -> Result<PathBuf> {
+    let joined = if p.is_absolute() { p.to_path_buf() } else { base.join(p) };
+    let mut norm = PathBuf::new();
+    for c in joined.components() {
+        match c {
+            Component::ParentDir => {
+                norm.pop();
+            }
+            Component::CurDir => {}
+            other => norm.push(other),
+        }
+    }
+    let mut existing = norm.as_path();
+    let mut tail = Vec::new();
+    while !existing.exists() {
+        tail.push(existing.file_name().context("bad path")?.to_owned());
+        existing = existing.parent().context("bad path")?;
+    }
+    let mut real = plain(existing.canonicalize()?);
+    for part in tail.into_iter().rev() {
+        real.push(part);
+    }
+    Ok(real)
+}
+
+/// A path as the UI shows it: `/` separators on every OS.
+pub fn slash(p: &Path) -> String {
+    p.to_string_lossy().replace('\\', "/")
+}
+
+impl Folder {
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
         let root = plain(
             root.as_ref()
@@ -69,45 +106,26 @@ impl Workspace {
     /// Resolve `p` (absolute, or relative to the root) to a real path inside the root.
     /// Works for files that do not exist yet, so agents can create new files.
     pub fn guard(&self, p: impl AsRef<Path>) -> Result<PathBuf> {
-        let p = p.as_ref();
-        let joined = if p.is_absolute() { p.to_path_buf() } else { self.root.join(p) };
-
-        // Normalise `.` and `..` without touching the disk, then canonicalise the
-        // nearest existing ancestor so symlinks cannot point outside the root.
-        let mut norm = PathBuf::new();
-        for c in joined.components() {
-            match c {
-                Component::ParentDir => {
-                    norm.pop();
-                }
-                Component::CurDir => {}
-                other => norm.push(other),
-            }
-        }
-        let mut existing = norm.as_path();
-        let mut tail = Vec::new();
-        while !existing.exists() {
-            tail.push(existing.file_name().context("bad path")?.to_owned());
-            existing = existing.parent().context("bad path")?;
-        }
-        let mut real = plain(existing.canonicalize()?);
-        for part in tail.into_iter().rev() {
-            real.push(part);
-        }
-
+        let real = resolve(&self.root, p.as_ref())?;
         if !real.starts_with(&self.root) {
-            bail!("path is outside the workspace: {}", p.display());
+            bail!("path is outside the folder: {}", p.as_ref().display());
         }
+        self.check(&real)?;
+        Ok(real)
+    }
+
+    /// Refuse `.git` and `.env*` anywhere below the root. `real` must be inside it.
+    pub fn check(&self, real: &Path) -> Result<()> {
         for c in real.strip_prefix(&self.root)?.components() {
             let s = c.as_os_str().to_string_lossy();
             if s == ".git" {
                 bail!("the .git folder is off limits");
             }
             if is_secret(&s) {
-                bail!(".env files are never read or written: {}", p.display());
+                bail!(".env files are never read or written: {}", real.display());
             }
         }
-        Ok(real)
+        Ok(())
     }
 
     pub fn rel(&self, abs: &Path) -> String {
@@ -129,13 +147,15 @@ impl Workspace {
             .map(|e| {
                 let name = e.file_name().to_string_lossy().into_owned();
                 Entry {
-                    path: self.rel(e.path()),
+                    root: String::new(),
+                    path: slash(e.path()),
+                    rel: self.rel(e.path()),
                     is_dir: e.file_type().map(|t| t.is_dir()).unwrap_or(false),
                     locked: is_secret(&name),
                 }
             })
             .collect();
-        out.sort_by(|a, b| a.path.cmp(&b.path));
+        out.sort_by(|a, b| a.rel.cmp(&b.rel));
         out
     }
 
@@ -154,7 +174,7 @@ impl Workspace {
     }
 }
 
-impl Workspace {
+impl Folder {
     /// Rename or move inside the workspace. Both ends go through the guard.
     pub fn rename(&self, from: impl AsRef<Path>, to: impl AsRef<Path>) -> Result<PathBuf> {
         let (a, b) = (self.guard(from)?, self.guard(to)?);
@@ -190,12 +210,12 @@ impl Workspace {
 mod tests {
     use super::*;
 
-    fn ws() -> (tempfile::TempDir, Workspace) {
+    fn ws() -> (tempfile::TempDir, Folder) {
         let d = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(d.path().join("src")).unwrap();
         std::fs::write(d.path().join("src/a.ts"), "x").unwrap();
         std::fs::write(d.path().join(".env.local"), "SECRET=1").unwrap();
-        let w = Workspace::open(d.path()).unwrap();
+        let w = Folder::open(d.path()).unwrap();
         (d, w)
     }
 
@@ -247,7 +267,7 @@ mod tests {
     fn tree_marks_secrets_locked() {
         let (_d, w) = ws();
         let t = w.tree();
-        assert!(t.iter().any(|e| e.path == ".env.local" && e.locked));
-        assert!(t.iter().any(|e| e.path == "src" && e.is_dir));
+        assert!(t.iter().any(|e| e.rel == ".env.local" && e.locked));
+        assert!(t.iter().any(|e| e.rel == "src" && e.is_dir));
     }
 }
