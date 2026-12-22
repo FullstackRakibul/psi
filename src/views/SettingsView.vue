@@ -1,32 +1,36 @@
 <script setup lang="ts">
-// Settings: you, appearance, the Oddity key, agents.json and the instruction canon.
+// Settings: you, appearance, the Oddity key and gateway, desktop, agents.json and the instruction canon.
 import { computed, ref } from 'vue'
 import { useApp } from '../stores/app'
 import { useTheme, type ThemeChoice } from '../stores/theme'
 import { useAgents } from '../stores/agents'
+import { useSettings } from '../stores/settings'
 import Card from '../components/ui/Card.vue'
 import Button from '../components/ui/Button.vue'
 import Label from '../components/ui/Label.vue'
 
 const app = useApp()
-const custom = computed(() => useAgents().cards.filter(a => a.source === 'custom'))
+const set = useSettings()
+const ag = useAgents()
+const custom = computed(() => ag.cards.filter(a => a.source === 'custom'))
 const theme = useTheme()
 const key = ref('')
 const models = ref<string[] | null>(null)
 const msg = ref('')
-const canon = computed(() => ['AGENTS.md', 'CLAUDE.md', '.gemini/settings.json'].map(p => ({ p, ok: app.tree.some(e => e.path === p) })))
+const canon = computed(() => ['AGENTS.md', 'CLAUDE.md', '.gemini/settings.json'].map(p => ({ p, ok: app.tree.some(e => e.rel === p) })))
 const themes: { id: ThemeChoice; label: string; note: string }[] = [
-  { id: 'light', label: 'Light', note: 'GitHub Light' }, { id: 'dracula', label: 'Dracula', note: 'Dark' }, { id: 'system', label: 'System', note: 'Follows the OS' },
+  { id: 'light', label: 'Light', note: 'White' }, { id: 'dark', label: 'Dark', note: 'Black' }, { id: 'system', label: 'System', note: 'Follows the OS' },
 ]
-async function saveKey() { await app.setKey(key.value); key.value = ''; msg.value = app.error ?? 'Saved to the OS keychain.' }
-async function test() { try { models.value = await app.testModels(); msg.value = '' } catch (e) { msg.value = String(e) } }
+async function saveKey() { const ok = await set.setKey(key.value); if (ok) key.value = ''; msg.value = ok ? 'Saved to the OS keychain.' : set.error ?? ''; void ag.checkAll() }
+async function test() { try { models.value = await set.testModels(); msg.value = '' } catch (e) { msg.value = String(e) } }
+async function saveOddity(patch: Partial<typeof set.oddity>) { await set.saveOddity({ ...set.oddity, ...patch }); void ag.checkAll() }
 </script>
 
 <template>
   <div class="set scroll">
     <h1>Settings</h1>
     <Card title="You">
-      <label class="f">Name in the header <input :value="app.userName" @change="app.setName(($event.target as HTMLInputElement).value)" /></label>
+      <label class="f">Name in the header <input :value="set.userName" @change="set.setName(($event.target as HTMLInputElement).value)" /></label>
     </Card>
     <Card title="Appearance">
       <div class="themes" role="radiogroup" aria-label="Theme">
@@ -35,14 +39,23 @@ async function test() { try { models.value = await app.testModels(); msg.value =
     </Card>
     <Card title="Oddity gateway">
       <p class="muted">Only your <code>odd_…</code> key lives on this computer, in the OS keychain. Provider keys stay on the Oddity server.</p>
-      <label class="f">Base URL <input class="mono" :value="app.oddityUrl" @change="app.setOddityUrl(($event.target as HTMLInputElement).value)" /></label>
+      <label class="f">Gateway URL (OpenAI-compatible, ends in /v1) <input class="mono" :value="set.oddity.baseUrl" @change="saveOddity({ baseUrl: ($event.target as HTMLInputElement).value })" /></label>
       <form class="row" @submit.prevent="saveKey">
         <input v-model="key" type="password" placeholder="odd_…" aria-label="Oddity key" autocomplete="off" />
         <Button type="submit" variant="primary" :disabled="!key">Save key</Button>
         <Button @click="test">Test models</Button>
       </form>
-      <p class="dim">Current key: <Label :tone="app.keyPrefix ? 'success' : 'default'">{{ app.keyPrefix ?? 'none' }}</Label> {{ msg }}</p>
-      <p v-if="models" class="models"><code v-for="m in models" :key="m">{{ m }}</code></p>
+      <p class="dim">Current key: <Label :tone="set.keyPrefix ? 'success' : 'default'">{{ set.keyPrefix ?? 'none' }}</Label> {{ msg }}</p>
+      <label class="f">Default model, for agents whose route needs one (goose, Qwen Code, GitHub Copilot, aider)
+        <input class="mono" :value="set.oddity.model" list="psi-models" placeholder="e.g. deepseek-chat — Test models lists what Oddity routes" @change="saveOddity({ model: ($event.target as HTMLInputElement).value.trim() })" />
+      </label>
+      <datalist id="psi-models"><option v-for="m in models ?? []" :key="m" :value="m" /></datalist>
+      <p v-if="models" class="models"><button v-for="m in models" :key="m" class="chip" :class="{ on: m === set.oddity.model }" title="Use as default model" @click="saveOddity({ model: m })">{{ m }}</button></p>
+      <p v-if="set.error" class="minus">{{ set.error }}</p>
+    </Card>
+    <Card title="Desktop">
+      <label class="sw"><input type="checkbox" :checked="set.autostart" @change="set.setAutostart(!set.autostart)" /> Start psi pencil when I sign in (it waits in the tray)</label>
+      <p class="dim">Quick chat from anywhere: <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Space</kbd>, or the tray icon. Closing the window keeps psi in the tray; quit from the tray menu.</p>
     </Card>
     <Card title="Custom agents">
       <p class="muted">Edit <code>agents.json</code> in the app data folder to add an agent that is not in the registry.</p>
@@ -66,5 +79,7 @@ input:not([type='checkbox']) { background: var(--bg); border: 1px solid var(--bo
 .themes button { display: grid; gap: 2px; text-align: left; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); padding: 12px 14px; }
 .themes button.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .item { display: flex; gap: 10px; align-items: baseline; border-top: 1px solid var(--border); padding: 8px 0; flex-wrap: wrap; font-size: 13px; }
-.models { display: flex; flex-wrap: wrap; gap: 6px; } .models code { background: var(--subtle); border: 1px solid var(--border); padding: 0 8px; border-radius: var(--radius); }
+.models { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; } .models .chip { font: 12px var(--mono); border: 1px solid var(--border); } .models .chip.on { border-color: var(--primary); color: var(--primary); }
+.sw { display: flex; gap: 8px; align-items: center; cursor: pointer; margin-bottom: 8px; }
+.f + .f, .dim + .f { margin-top: 10px; }
 </style>

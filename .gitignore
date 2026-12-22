@@ -23,3 +23,8 @@ src-tauri/gen/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Release output (cargo xtask release / cargo xtask agent)
+/release/
+src-tauri/binaries/
+sidecar/

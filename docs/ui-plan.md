@@ -1,5 +1,5 @@
 ---
-title: "psi-desktop — UI plan and Rust build"
+title: "psi pencil — UI plan and Rust build"
 subtitle: "Tauri v2 + Vue 3 shell over a Rust core (psi-core)"
 author: KAKAROT
 date: 2026-12-18
@@ -22,7 +22,7 @@ started), and the interactive demo in the Mostisko project.
 # Layout {#layout}
 
 ```
-┌ title bar: ☰  Ψ psi-desktop  [▭ kotha]                                        [▦] ┐
+┌ title bar: ☰  Ψ psi pencil  [▭ kotha]                                        [▦] ┐
 ├──────────────┬──────────────────────────┬───────────────────┬──┬────────────────┤
 │ Sidebar      │ Center                   │ Code pane         │R │ Right panel    │
 │ + New session│ home: "What are we       │ tabs · Source |   │a │ Changes | Files│
@@ -114,6 +114,6 @@ Gate for every phase: `cargo test -p psi-core`, `cargo clippy` with no warnings,
 
 # Check before first real run {#check}
 
-- Agent commands live in `agents.json` in the app data folder (created on first start). The Claude Code adapter (`@zed-industries/claude-code-acp`) and Gemini's ACP flag (`--experimental-acp`) change over time: check each agent's docs and edit the file.
+- Agent commands live in `agents.json` in the app data folder (created on first start). The Claude Code adapter (`@agentclientprotocol/claude-agent-acp`) and Gemini's ACP flag (`--acp`) change over time: check each agent's docs and edit the file.
 - Set `ODDITY_API_KEY` through Customizations; it is passed to agents as an environment variable.
 - On Windows the app needs WebView2 (built into Windows 11) and the MSVC build tools.

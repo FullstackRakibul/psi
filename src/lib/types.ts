@@ -10,6 +10,10 @@ export interface FileChange {
   /** Relative to its repository; `abs` is the file's id. `root` and `abs` are empty in the Git view. */
   path: string; root: string; abs: string; status: 'A' | 'M' | 'D' | '?'; added: number; deleted: number
 }
+/** A write waiting in staging for the user's review (psi-core StagedFile). */
+export interface StagedFile { path: string; root: string; rel: string; status: 'A' | 'M'; added: number; deleted: number }
+/** A file the agent changed with its own tools during a turn (psi-core OutsideFile). */
+export interface OutsideFile { path: string; root: string; rel: string; status: 'A' | 'M' | 'D'; revertable: boolean }
 export interface DiffLine { kind: ' ' | '+' | '-'; old: number | null; new: number | null; text: string }
 export interface Session {
   id: string; project: string; title: string; agent: string
@@ -25,6 +29,16 @@ export interface AgentCard {
   selfApproves: boolean; terminal: boolean; hint: string | null; launch: Launch | null
 }
 export interface AgentList { cards: AgentCard[]; notice: string | null }
+/** How an agent reaches a model right now (psi-core agents::connect). */
+export type Connection = 'oddity' | 'own'
+/** Whether an agent can start; `reason` says exactly why not, with the fix. */
+export interface Ready { ok: boolean; connection: Connection; reason: string | null }
+/** Gateway settings kept by psi-core (settings.json). */
+export interface OdditySettings { baseUrl: string; model: string }
+/** ACP auth method offered for the agent's own sign-in. */
+export interface AuthMethod { id: string; name: string; description?: string | null }
+/** Terminal-mode output from psi-core's PTY. */
+export type TermOut = { type: 'output'; data: number[] } | { type: 'exited' }
 export type PermMode = 'ask' | 'auto' | 'read'
 /** A review card's answer (psi-core's Decision). */
 export type Decision = 'approve' | 'approveChat' | 'requestChanges' | 'deny'
@@ -38,9 +52,15 @@ export type AcpEvent =
   | { type: 'permission'; requestId: string; params: Record<string, any> }
   | { type: 'fileRead'; path: string }
   | { type: 'fileWritten'; path: string }
+  /** Ask mode: the write waits in staging; only Approve saves it. */
+  | { type: 'fileStaged'; file: StagedFile }
+  /** After a turn: files changed without coming through psi. */
+  | { type: 'writtenOutside'; files: OutsideFile[] }
   | { type: 'refused'; path: string; reason: string }
-  /** Once per chat: the agent wrote without asking; psi-core now limits it to git-tracked folders. */
+  /** Once per chat: the agent wrote without asking; until it earns "writes through psi" it may write only in git-tracked folders. */
   | { type: 'selfApproves' }
+  /** The agent needs its own sign-in before the session can start. */
+  | { type: 'signIn'; methods: AuthMethod[] }
   | { type: 'stderr'; line: string }
   | { type: 'exited' }
 
@@ -54,6 +74,8 @@ export type Item =
   | { t: 'steps'; steps: Step[]; open: boolean }
   | { t: 'perm'; requestId: string; params: Record<string, any>; answer?: string }
   | { t: 'note'; level: 'info' | 'warn' | 'error'; text: string }
+  /** Own sign-in card: the agent runs the login, psi stores nothing. `text` is the message to resend. */
+  | { t: 'signin'; methods: AuthMethod[]; text: string; done?: string }
 
 export interface Tab { id: string; path: string; kind: 'file' | 'diff' }
 
@@ -69,3 +91,17 @@ export interface StatusInfo { staged: FileChange[]; unstaged: FileChange[]; conf
 /** One git program run, as the command log shows it. */
 export interface LogEntry { time: number; command: string; ok: boolean; stderr: string }
 export interface CommitDetail { commit: CommitInfo; message: string; committer: string; commitTime: number; files: FileChange[] }
+
+/** Sovereign view (psi-core sovereign::route and skills). */
+export interface RoleInfo { id: string; name: string; icon: string; writes: boolean; process: string; skills: string[] }
+export interface ModelInfo { id: string; hint: string; cost: number }
+export interface RoleRoute { agent: string; model: string }
+export interface Routing { budget: number; plan: 'always'; roles: Record<string, RoleRoute>; skillsOff?: string[] }
+export interface AgentChoice { id: string; name: string; acp: boolean; installed: boolean }
+export interface Skill { id: string; name: string; file: string; rel: string; roles: string[]; roots: string[]; lines: string[]; enabled: boolean; problem: string | null }
+export interface SovereignView {
+  routing: Routing; roles: RoleInfo[]; models: ModelInfo[]
+  /** role → model → one-line reason. */
+  why: Record<string, Record<string, string>>
+  agents: AgentChoice[]; problems: Record<string, string>; skills: Skill[]; file: string | null
+}

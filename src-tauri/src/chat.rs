@@ -1,8 +1,7 @@
 //! Sessions, messages and agent turns.
 
-use crate::agents::oddity_key;
 use crate::{e, AppState, Res};
-use psi_core::acp::check_self_approver;
+use psi_core::acp::needs_sign_in;
 use psi_core::{git, AcpClient, AcpEvent, AgentCommand, Decision, Session};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -12,8 +11,14 @@ use tauri::ipc::Channel;
 use tauri::State;
 
 pub struct Running {
-    client: Arc<AcpClient>,
-    acp_session: String,
+    pub(crate) client: Arc<AcpClient>,
+    /// None until the agent's own sign-in is done (see `agent_sign_in`).
+    acp_session: Option<String>,
+    /// The sign-in methods the agent offered, for the sign-in card.
+    auth_methods: Value,
+    /// Where the session starts, kept for the session/new after sign-in.
+    cwd: PathBuf,
+    extra: Vec<PathBuf>,
     /// The UI channel of the current prompt; the forwarder task reads it.
     chan: Arc<Mutex<Option<Channel<AcpEvent>>>>,
     /// The agent cannot take extra directories: the next prompt starts with the context note.
@@ -55,22 +60,20 @@ pub fn set_policy(mode: String, state: State<'_, AppState>) {
 
 /// Start the agent process and its ACP session: `cwd` is the first included
 /// folder; the others go as `additionalDirectories` when the agent supports it.
+/// The environment comes from psi-core's plan: the Oddity route only when the
+/// agent connects through Oddity, nothing for its own sign-in.
 async fn start(state: &AppState, agent_id: &str) -> Res<Running> {
     let card = crate::agents::card(state, agent_id)?;
     if card.terminal {
-        return Err(format!("{} runs in terminal mode, not in chat", card.name));
+        return Err(format!("{} runs in terminal mode: pick it in the composer to open a terminal", card.name));
     }
-    let launch = card.launch.ok_or_else(|| format!("install {} from the Agents tab first", card.name))?;
-    if card.self_approves {
-        check_self_approver(&*state.roots()?, &card.name).map_err(e)?;
-    }
+    let (launch, _conn) = crate::agents::plan(state, &card)?;
     let (cwd, extra): (PathBuf, Vec<PathBuf>) = {
         let roots = state.roots()?;
         let mut inc = roots.included().map(|r| r.info.path.clone());
         (inc.next().ok_or("include a folder in the context first")?, inc.collect())
     };
-    let mut env: Vec<(String, String)> = launch.env.into_iter().collect();
-    env.extend(oddity_key().map(|k| ("ODDITY_API_KEY".to_string(), k)));
+    let env: Vec<(String, String)> = launch.env.into_iter().collect();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let client = AcpClient::spawn(AgentCommand { program: &launch.program, args: &launch.args, env: &env }, state.roots.clone(), tx, state.perms.clone(), state.policy.clone())
         .await
@@ -88,16 +91,38 @@ async fn start(state: &AppState, agent_id: &str) -> Res<Running> {
     let handshake = async {
         let init = client.initialize().await?;
         let dirs = AcpClient::supports_extra_dirs(&init);
-        let sid = client.new_session(&cwd, if dirs { &extra } else { &[] }).await?;
-        anyhow::Ok((sid, !dirs && !extra.is_empty()))
+        let extra_sent: &[PathBuf] = if dirs { &extra } else { &[] };
+        let methods = AcpClient::auth_methods(&init);
+        let sid = match client.new_session(&cwd, extra_sent).await {
+            Ok(sid) => Some(sid),
+            Err(err) if needs_sign_in(&err) && !methods.is_empty() => None,
+            Err(err) => return Err(err),
+        };
+        anyhow::Ok((sid, Value::Array(methods), !dirs && !extra.is_empty(), if dirs { extra.clone() } else { vec![] }))
     };
     match handshake.await {
-        Ok((acp_session, note_pending)) => Ok(Running { client, acp_session, chan, note_pending }),
+        Ok((acp_session, auth_methods, note_pending, extra)) => Ok(Running { client, acp_session, auth_methods, cwd, extra, chan, note_pending }),
         Err(err) => {
             client.kill().await;
-            Err(err.to_string())
+            Err(format!("{} could not start: {err}", card.name))
         }
     }
+}
+
+/// Run one of the agent's own sign-in methods, then open its session.
+#[tauri::command]
+pub async fn agent_sign_in(session_id: String, method_id: String, state: State<'_, AppState>) -> Res<()> {
+    let (client, cwd, extra) = {
+        let running = state.running.lock().await;
+        let r = running.get(&session_id).ok_or("the agent is not running; send the message again")?;
+        (r.client.clone(), r.cwd.clone(), r.extra.clone())
+    };
+    client.authenticate(&method_id).await.map_err(e)?;
+    let sid = client.new_session(&cwd, &extra).await.map_err(|err| format!("still not signed in: {err}"))?;
+    if let Some(r) = state.running.lock().await.get_mut(&session_id) {
+        r.acp_session = Some(sid);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -117,8 +142,17 @@ pub async fn agent_prompt(session_id: String, agent_id: String, text: String, on
     if let Ok(mut c) = r.chan.lock() {
         *c = Some(on_event);
     }
+    let Some(acp_session) = r.acp_session.clone() else {
+        // The agent wants its own sign-in first: the UI shows a sign-in card, then sends again.
+        if let Ok(c) = r.chan.lock() {
+            if let Some(ch) = c.as_ref() {
+                let _ = ch.send(AcpEvent::SignIn { methods: r.auth_methods.clone() });
+            }
+        }
+        return Ok("sign_in".into());
+    };
     let text = if std::mem::take(&mut r.note_pending) { format!("{}{text}", state.roots()?.context_note()) } else { text };
-    let (client, acp_session) = (r.client.clone(), r.acp_session.clone());
+    let client = r.client.clone();
     drop(running); // do not hold the lock during the turn: cancel needs it
 
     let stop = client.prompt(&acp_session, &text).await.map_err(e)?;
@@ -131,8 +165,8 @@ pub async fn agent_prompt(session_id: String, agent_id: String, text: String, on
 #[tauri::command]
 pub async fn cancel_prompt(session_id: String, state: State<'_, AppState>) -> Res<()> {
     let running = state.running.lock().await;
-    if let Some(r) = running.get(&session_id) {
-        r.client.cancel(&r.acp_session).await.map_err(e)?;
+    if let Some((r, sid)) = running.get(&session_id).and_then(|r| Some((r, r.acp_session.as_ref()?))) {
+        r.client.cancel(sid).await.map_err(e)?;
     }
     Ok(())
 }

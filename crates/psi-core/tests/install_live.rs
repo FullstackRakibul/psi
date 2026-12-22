@@ -27,7 +27,7 @@ async fn installs_and_uninstalls_one_npx_and_one_binary_agent() {
     println!("goose --version: {}", String::from_utf8_lossy(&out.stdout).trim());
     assert!(out.status.success());
 
-    let cards = catalog(Some(&reg), &[], &installed(&dir), platform());
+    let cards = catalog(Some(&reg), &[], &installed(&dir), platform(), &psi_core::oddity::Routes::load(None).unwrap());
     assert!(cards.iter().filter(|c| c.installed).count() == 2);
     assert!(cards.iter().find(|c| c.id == "goose").unwrap().launch.is_some());
 

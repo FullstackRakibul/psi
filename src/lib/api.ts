@@ -1,7 +1,7 @@
 // One interface, two backends: the real Rust core inside Tauri, and a mock for
 // `npm run dev` in a normal browser, so the UI can be designed without Rust.
 
-import type { AcpEvent, AgentList, Decision, CommitDetail, DiffLine, Entry, FileChange, LogPage, PermMode, RefsInfo, RootPatch, RootView, Session, StatusInfo } from './types'
+import type { AcpEvent, AgentList, Connection, Decision, OdditySettings, Ready, TermOut, CommitDetail, DiffLine, Entry, FileChange, LogPage, PermMode, RefsInfo, OutsideFile, RootPatch, RootView, Session, SovereignView, StagedFile, StatusInfo } from './types'
 import { mock } from './mock'
 
 export type OpenTarget = 'vscode' | 'terminal' | 'explorer' | 'reveal' | 'browser'
@@ -48,9 +48,48 @@ export interface Backend {
   cancel(sessionId: string): Promise<void>
   /** `null` dismisses the card. */
   answerPermission(requestId: string, decision: Decision | null): Promise<boolean>
+  /** Staged writes of a session (Ask mode): nothing is on disk until approve. */
+  stagedList(sessionId: string): Promise<StagedFile[]>
+  stagedDiff(sessionId: string, path: string): Promise<DiffLine[]>
+  /** Saves through the guard; returns the saved paths. `null` means every file. */
+  stagedApprove(sessionId: string, paths: string[] | null): Promise<string[]>
+  stagedDiscard(sessionId: string, paths: string[] | null): Promise<number>
+  /** "Written outside review": files the agent changed with its own tools. */
+  outsideList(sessionId: string): Promise<OutsideFile[]>
+  outsideRevert(sessionId: string, path: string): Promise<void>
+  outsideKeep(sessionId: string, paths: string[] | null): Promise<number>
+  /** Stop the session's agent process (its staged files go with it). */
+  stopAgent(sessionId: string): Promise<void>
+  /** Sovereign view: routing, models with reasons, skills. Each change returns the view again. */
+  sovereignView(): Promise<SovereignView>
+  setRoute(role: string, agent: string, model: string): Promise<SovereignView>
+  setBudget(budget: number): Promise<SovereignView>
+  toggleSkill(id: string, on: boolean): Promise<SovereignView>
+  createStarterSkills(): Promise<SovereignView>
+  /** A yes/no question in a native dialog. */
+  confirm(message: string, title: string, ok: string): Promise<boolean>
   oddityStatus(): Promise<{ keyPrefix: string | null }>
   setOddityKey(key: string): Promise<void>
   oddityModels(baseUrl: string): Promise<string[]>
+  odditySettings(): Promise<OdditySettings>
+  setOdditySettings(s: OdditySettings): Promise<void>
+  /** Can the agent start now? If not, the exact reason (missing Node, no key, no route, …). */
+  agentReady(id: string): Promise<Ready>
+  /** For agents that offer both routes. */
+  setConnection(id: string, connection: Connection): Promise<Ready>
+  /** Run one of the agent's own sign-in methods for this chat. */
+  signIn(sessionId: string, methodId: string): Promise<void>
+  /** Terminal mode: returns the terminal id. */
+  termStart(agentId: string, cols: number, rows: number, onOut: (o: TermOut) => void): Promise<string>
+  termWrite(id: string, data: string): Promise<void>
+  termResize(id: string, cols: number, rows: number): Promise<void>
+  termStop(id: string): Promise<void>
+  /** Quick chat window → main window. */
+  quickSend(text: string): Promise<void>
+  quickHide(): Promise<void>
+  onQuickSend(f: (text: string) => void): Promise<void>
+  autostart(): Promise<boolean>
+  setAutostart(on: boolean): Promise<void>
 }
 
 const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
@@ -96,9 +135,41 @@ async function tauriBackend(): Promise<Backend> {
     },
     cancel: sessionId => invoke('cancel_prompt', { sessionId }),
     answerPermission: (requestId, decision) => invoke('answer_permission', { requestId, decision }),
+    stagedList: sessionId => invoke('staged_list', { sessionId }),
+    stagedDiff: (sessionId, path) => invoke('staged_diff', { sessionId, path }),
+    stagedApprove: (sessionId, paths) => invoke('staged_approve', { sessionId, paths }),
+    stagedDiscard: (sessionId, paths) => invoke('staged_discard', { sessionId, paths }),
+    outsideList: sessionId => invoke('outside_list', { sessionId }),
+    outsideRevert: (sessionId, path) => invoke('outside_revert', { sessionId, path }),
+    outsideKeep: (sessionId, paths) => invoke('outside_keep', { sessionId, paths }),
+    stopAgent: sessionId => invoke('stop_agent', { sessionId }),
+    sovereignView: () => invoke('sovereign_view'),
+    setRoute: (role, agent, model) => invoke('sovereign_set_route', { role, agent, model }),
+    setBudget: budget => invoke('sovereign_set_budget', { budget }),
+    toggleSkill: (id, on) => invoke('skill_toggle', { id, on }),
+    createStarterSkills: () => invoke('skills_create_starter'),
+    confirm: async (message, title, okLabel) => (await import('@tauri-apps/plugin-dialog')).ask(message, { title, kind: 'warning', okLabel, cancelLabel: 'Cancel' }),
     oddityStatus: () => invoke('oddity_status'),
     setOddityKey: key => invoke('set_oddity_key', { key }),
     oddityModels: baseUrl => invoke('oddity_models', { baseUrl }),
+    odditySettings: () => invoke('oddity_settings'),
+    setOdditySettings: settings => invoke('set_oddity_settings', { settings }),
+    agentReady: id => invoke('agent_ready', { id }),
+    setConnection: (id, connection) => invoke('set_connection', { id, connection }),
+    signIn: (sessionId, methodId) => invoke('agent_sign_in', { sessionId, methodId }),
+    termStart: (agentId, cols, rows, onOut) => {
+      const ch = new Channel<TermOut>()
+      ch.onmessage = onOut
+      return invoke('term_start', { agentId, cols, rows, onEvent: ch })
+    },
+    termWrite: (id, data) => invoke('term_write', { id, data }),
+    termResize: (id, cols, rows) => invoke('term_resize', { id, cols, rows }),
+    termStop: id => invoke('term_stop', { id }),
+    quickSend: text => invoke('quick_send', { text }),
+    quickHide: () => invoke('quick_hide'),
+    onQuickSend: async f => { const { listen } = await import('@tauri-apps/api/event'); await listen<string>('quick-send', e => f(e.payload)) },
+    autostart: () => invoke('autostart_enabled'),
+    setAutostart: on => invoke('set_autostart', { on }),
   }
 }
 

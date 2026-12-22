@@ -77,7 +77,7 @@ impl Store {
 
     /// The connection. A poisoned lock means a panic elsewhere: report it, do not unwrap.
     fn db(&self) -> Result<MutexGuard<'_, Connection>> {
-        self.db.lock().map_err(|_| anyhow!("the session store is unavailable; restart psi-desktop"))
+        self.db.lock().map_err(|_| anyhow!("the session store is unavailable; restart psi pencil"))
     }
 
     /// Replace the stored folder list of `workspace`, keeping their order.

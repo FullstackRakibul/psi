@@ -1,74 +1,90 @@
-/* psi-desktop v2 design tokens: GitHub Light and Dracula.
-   The theme is html[data-theme], set by stores/theme.ts (Light · Dracula · System).
-   Components use only these variables. */
+/* psi pencil design tokens: Apple-style black and white with one accent, #FF5F20.
+   The theme is html[data-theme], set by stores/theme.ts (Light · Dark · System).
+   Components use only these variables.
+
+   Roles:
+   --brand       the orange fill: primary buttons, active nav marker, live pulse, switches,
+                 focus rings, token meter. Text on it is --on-brand.
+   --accent      small orange text (links, counts), readable on --bg.
+   --primary     success green: added lines, passing checks. Green and red mean only that. */
 
 :root, html[data-theme='light'] {
   color-scheme: light;
   --bg: #ffffff;
-  --subtle: #f6f8fa;
-  --border: #d1d9e0;
-  --fg: #1f2328;
-  --muted: #59636e;
-  --faint: #818b98;
-  --accent: #0969da;
+  --subtle: #f5f5f7;
+  --inset: #e8e8ed;
+  --border: #d2d2d7;
+  --fg: #1d1d1f;
+  --muted: #6e6e73;
+  --faint: #8e8e93;
+  --brand: #ff5f20;
+  --on-brand: #1d1d1f;
+  --accent: #c2410c;
   --on-accent: #ffffff;
-  --primary: #1f883d;
+  --primary: #248a3d;
   --on-primary: #ffffff;
-  --danger: #d1242f;
-  --attention: #9a6700;
-  --done: #8250df;
-  --add-bg: #dafbe1;
-  --del-bg: #ffebe9;
-  --hover: rgba(129, 139, 152, .12);
-  --selected: rgba(129, 139, 152, .22);
-  --accent-bg: rgba(9, 105, 218, .1);
-  --shadow: 0 8px 24px rgba(140, 149, 159, .25);
+  --danger: #d70015;
+  --attention: #946200;
+  --done: var(--brand);
+  --add-bg: #e3f7e8;
+  --del-bg: #ffe5e5;
+  --hover: rgba(0, 0, 0, .045);
+  --selected: rgba(0, 0, 0, .08);
+  --accent-bg: rgba(255, 95, 32, .1);
+  --glass: rgba(255, 255, 255, .72);
+  --shadow: 0 8px 28px rgba(0, 0, 0, .12);
   /* Two-colour monogram tiles cycle through these pairs. */
-  --tile-1: #0969da; --tile-1-bg: #ddf4ff;
-  --tile-2: #1f883d; --tile-2-bg: #dafbe1;
-  --tile-3: #8250df; --tile-3-bg: #fbefff;
-  --tile-4: #bc4c00; --tile-4-bg: #fff1e5;
-  --tile-5: #bf3989; --tile-5-bg: #ffeff7;
-  --tile-6: #1b7c83; --tile-6-bg: #d8f7f5;
+  --tile-1: #0a84ff; --tile-1-bg: #e5f1ff;
+  --tile-2: #248a3d; --tile-2-bg: #e3f7e8;
+  --tile-3: #8944ab; --tile-3-bg: #f4eafa;
+  --tile-4: #c2410c; --tile-4-bg: #fff0e8;
+  --tile-5: #c41e6b; --tile-5-bg: #fde8f1;
+  --tile-6: #0f7b80; --tile-6-bg: #e2f5f6;
 }
 
-html[data-theme='dracula'] {
+html[data-theme='dark'] {
   color-scheme: dark;
-  --bg: #282a36;
-  --subtle: #21222c;
-  --border: #44475a;
-  --fg: #f8f8f2;
-  --muted: #b6b9d6;
-  --faint: #8b90b5;
-  --accent: #bd93f9;
-  --on-accent: #282a36;
-  --primary: #50fa7b;
-  --on-primary: #282a36;
-  --danger: #ff5555;
-  --attention: #f1fa8c;
-  --done: #ff79c6;
-  --add-bg: rgba(80, 250, 123, .14);
-  --del-bg: rgba(255, 85, 85, .16);
-  --cyan: #8be9fd;
-  --orange: #ffb86c;
-  --comment: #6272a4;
-  --hover: rgba(98, 114, 164, .22);
-  --selected: rgba(98, 114, 164, .4);
-  --accent-bg: rgba(189, 147, 249, .16);
-  --shadow: 0 8px 24px rgba(0, 0, 0, .45);
-  --tile-1: #bd93f9; --tile-1-bg: rgba(189, 147, 249, .18);
-  --tile-2: #50fa7b; --tile-2-bg: rgba(80, 250, 123, .14);
-  --tile-3: #ff79c6; --tile-3-bg: rgba(255, 121, 198, .16);
-  --tile-4: #ffb86c; --tile-4-bg: rgba(255, 184, 108, .16);
-  --tile-5: #8be9fd; --tile-5-bg: rgba(139, 233, 253, .14);
-  --tile-6: #f1fa8c; --tile-6-bg: rgba(241, 250, 140, .12);
+  --bg: #000000;
+  --subtle: #0e0e10;
+  --inset: #1c1c1e;
+  --border: #2c2c2e;
+  --fg: #f5f5f7;
+  --muted: #98989d;
+  --faint: #6e6e73;
+  --brand: #ff5f20;
+  --on-brand: #0b0b0c;
+  --accent: #ff7a45;
+  --on-accent: #0b0b0c;
+  --primary: #30d158;
+  --on-primary: #0b0b0c;
+  --danger: #ff453a;
+  --attention: #ffd60a;
+  --done: var(--brand);
+  --add-bg: rgba(48, 209, 88, .14);
+  --del-bg: rgba(255, 69, 58, .16);
+  --hover: rgba(255, 255, 255, .06);
+  --selected: rgba(255, 255, 255, .11);
+  --accent-bg: rgba(255, 95, 32, .16);
+  --glass: rgba(0, 0, 0, .66);
+  --shadow: 0 8px 28px rgba(0, 0, 0, .6);
+  --tile-1: #64aaff; --tile-1-bg: rgba(10, 132, 255, .18);
+  --tile-2: #30d158; --tile-2-bg: rgba(48, 209, 88, .14);
+  --tile-3: #bf5af2; --tile-3-bg: rgba(191, 90, 242, .16);
+  --tile-4: #ff7a45; --tile-4-bg: rgba(255, 95, 32, .16);
+  --tile-5: #ff6fa6; --tile-5-bg: rgba(255, 55, 135, .15);
+  --tile-6: #63d2d8; --tile-6-bg: rgba(99, 210, 216, .14);
 }
 
 :root {
-  --radius: 6px;
-  --font: 'Mona Sans', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
-  --mono: 'JetBrains Mono', 'Cascadia Code', Consolas, ui-monospace, monospace;
+  --radius: 8px;
+  --radius-lg: 10px;
+  --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+  --mono: 'JetBrains Mono', 'SF Mono', 'Cascadia Code', Consolas, ui-monospace, monospace;
   --fade: 120ms;
+  --header: 56px;
+  --side-w: 252px;
+  --rail-w: 60px;
+  --live-w: 360px;
 
   /* v1 names, kept as aliases so every component follows the theme. */
   --side: var(--subtle);
@@ -81,10 +97,12 @@ html[data-theme='dracula'] {
   --mut: var(--muted);
   --dim: var(--faint);
   --acc: var(--accent);
-  --star: var(--done);
+  --star: var(--brand);
   --ok: var(--primary);
   --bad: var(--danger);
   --warn: var(--attention);
   --addbg: var(--add-bg);
   --delbg: var(--del-bg);
 }
+
+@media (max-width: 1180px) { :root { --live-w: 320px; } }

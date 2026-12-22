@@ -1,10 +1,14 @@
 // Turns psi-core's AcpEvents into timeline rows. Pure: the store passes in
 // what to do when a file is written or the agent turns out to approve its own edits.
 
-import type { AcpEvent, Item, Step } from './types'
+import type { AcpEvent, Item, OutsideFile, StagedFile, Step } from './types'
 
 export interface EventHooks {
+  /** The message the sign-in card resends once the agent is signed in. */
+  lastText?: string
   fileWritten(path: string): void
+  fileStaged(file: StagedFile): void
+  writtenOutside(files: OutsideFile[]): void
   /** The agent wrote without asking: shown once per agent, ever. */
   selfApproves(): void
 }
@@ -55,8 +59,11 @@ export function applyEvent(list: Item[], e: AcpEvent, hooks: EventHooks) {
     case 'update': onUpdate(list, e.update); break
     case 'permission': list.push({ t: 'perm', requestId: e.requestId, params: e.params }); break
     case 'fileWritten': hooks.fileWritten(e.path); break
+    case 'fileStaged': hooks.fileStaged(e.file); break
+    case 'writtenOutside': hooks.writtenOutside(e.files); break
     case 'refused': list.push({ t: 'note', level: 'warn', text: `Refused ${e.path}: ${e.reason}` }); break
     case 'selfApproves': hooks.selfApproves(); break
+    case 'signIn': list.push({ t: 'signin', methods: e.methods, text: hooks.lastText ?? '' }); break
     case 'exited': list.push({ t: 'note', level: 'error', text: 'The agent process stopped.' }); break
   }
 }

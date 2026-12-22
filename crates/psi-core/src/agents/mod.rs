@@ -2,9 +2,11 @@
 //! and the user's own agents.json (custom agents win), plus what is installed.
 //! Also how to start an agent, and the v1 → v2 agents.json migration.
 
+pub mod connect;
 mod starter;
 
 use crate::install::Installed;
+use crate::oddity::Routes;
 use crate::registry::{RegAgent, Registry};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -132,12 +134,12 @@ pub fn migrate(list: &mut [CustomAgent]) -> bool {
 
 /// Starter agents first (in table order), then the rest of the registry by
 /// name, then custom agents. A custom agent replaces any card with its id.
-pub fn catalog(reg: Option<&Registry>, custom: &[CustomAgent], installed: &[Installed], platform: Option<&str>) -> Vec<AgentCard> {
+pub fn catalog(reg: Option<&Registry>, custom: &[CustomAgent], installed: &[Installed], platform: Option<&str>, routes: &Routes) -> Vec<AgentCard> {
     let find = |id: &str| reg.and_then(|r| r.get(id));
-    let mut cards: Vec<AgentCard> = STARTERS.iter().map(|s| from_starter(s, find(s.id), platform)).collect();
+    let mut cards: Vec<AgentCard> = STARTERS.iter().map(|s| from_starter(s, find(s.id), platform, routes)).collect();
     let mut rest: Vec<&RegAgent> = reg.map(|r| r.agents.iter().filter(|a| starter(&a.id).is_none()).collect()).unwrap_or_default();
     rest.sort_by_key(|a| a.name.to_lowercase());
-    cards.extend(rest.into_iter().map(|a| from_registry(a, platform)));
+    cards.extend(rest.into_iter().map(|a| AgentCard { route: route_for(Route::Both, routes.has(&a.id)), ..from_registry(a, platform) }));
     for c in custom {
         let card = from_custom(c, cards.iter().find(|x| x.id == c.id));
         match cards.iter_mut().find(|x| x.id == c.id) {
@@ -195,7 +197,17 @@ fn from_registry(a: &RegAgent, platform: Option<&str>) -> AgentCard {
     }
 }
 
-fn from_starter(s: &starter::Starter, reg: Option<&RegAgent>, platform: Option<&str>) -> AgentCard {
+/// The route a card offers: the table's access, but only own sign-in when
+/// there is no verified Oddity route for the agent.
+pub fn route_for(access: Route, has_route: bool) -> Route {
+    match (access, has_route) {
+        (_, false) => Route::Own,
+        (Route::Oddity, true) => Route::Oddity,
+        (_, true) => Route::Both,
+    }
+}
+
+fn from_starter(s: &starter::Starter, reg: Option<&RegAgent>, platform: Option<&str>, routes: &Routes) -> AgentCard {
     let mut card = match reg {
         Some(a) => from_registry(a, platform),
         None => AgentCard {
@@ -205,7 +217,7 @@ fn from_starter(s: &starter::Starter, reg: Option<&RegAgent>, platform: Option<&
             version: None,
             license: s.license.into(),
             free: is_free(s.license),
-            route: s.route,
+            route: Route::Own,
             icon: None,
             website: None,
             source: Source::Starter,
@@ -222,7 +234,7 @@ fn from_starter(s: &starter::Starter, reg: Option<&RegAgent>, platform: Option<&
         card.license = s.license.into();
         card.free = is_free(s.license);
     }
-    card.route = s.route;
+    card.route = route_for(s.access, routes.has(s.id));
     card.self_approves = s.self_approves;
     card.terminal = s.terminal;
     card

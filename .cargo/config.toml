@@ -1,0 +1,3 @@
+[alias]
+# `cargo xtask release` builds the installers for this computer.
+xtask = "run --quiet --package xtask --"

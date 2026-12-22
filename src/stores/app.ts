@@ -3,8 +3,12 @@ import { computed, reactive, ref } from 'vue'
 import { backend, type Backend, type OpenTarget } from '../lib/api'
 import { useNav } from './nav'
 import { useAgents } from './agents'
-import type { AcpEvent, Decision, Entry, FileChange, Item, PermMode, RootPatch, RootView, Session, Tab } from '../lib/types'
+import { useSettings } from './settings'
+import { useTerm } from './term'
+import { useStaged } from './staged'
+import type { AcpEvent, Decision, Entry, FileChange, Item, PermMode, RootView, Session, Tab } from '../lib/types'
 import { applyEvent } from '../lib/events'
+import { folderActions } from './folders'
 
 /** What the Chat view shows. The top-level tab lives in stores/nav.ts. */
 type View = 'home' | 'session' | 'team'
@@ -34,9 +38,6 @@ export const useApp = defineStore('app', () => {
   const showRight = ref(false)
   const agentId = ref<string>(load('psi.agent', 'pandulipi'))
   const perm = ref<PermMode>(load('psi.perm', 'ask'))
-  const userName = ref<string>(load('psi.name', 'KAKAROT'))
-  const oddityUrl = ref<string>(load('psi.oddity', 'http://oddity.lan:5274/oddity/v1'))
-  const keyPrefix = ref<string | null>(null)
   const tabs = ref<Tab[]>([])
   const activeTab = ref<string | null>(null)
   const texts = reactive<Record<string, { text: string; dirty: boolean }>>({})
@@ -69,7 +70,9 @@ export const useApp = defineStore('app', () => {
     real.value = api.real
     await useAgents().load()
     sessions.value = await api.listSessions()
-    keyPrefix.value = (await api.oddityStatus()).keyPrefix
+    await useSettings().init()
+    // Quick chat (Ctrl+Shift+Space) hands its text to this window.
+    await api.onQuickSend(async t => { if (await newSession()) void send(t) })
     await api.setPolicy(perm.value)
     roots.value = await api.listRoots()
     // v1 kept one folder in localStorage: bring it into the context once.
@@ -80,38 +83,12 @@ export const useApp = defineStore('app', () => {
     ready.value = true
   }
 
-  /** Pick a folder and add it to the context. */
-  async function addFolder(path?: string, role?: string) {
-    const p = path ?? (await api.pickFolder())
-    if (!p) return
-    const list = await guard(api.addRoot(p, role)); if (!list) return
-    roots.value = list
-    await refreshChanges()
-  }
-  async function removeFolder(id: string) {
-    const r = roots.value.find(x => x.id === id)
-    const list = await guard(api.removeRoot(id)); if (!list) return
-    roots.value = list
-    if (r) closeUnder(r.path)
-    await refreshChanges()
-  }
-  async function updateFolder(id: string, patch: RootPatch) {
-    const list = await guard(api.updateRoot(id, patch)); if (!list) return
-    roots.value = list
-    await refreshChanges()
-  }
-  /** Close tabs of files under `dir` (a folder that left the context). */
-  function closeUnder(dir: string) {
-    tabs.value = tabs.value.filter(t => !t.path.startsWith(dir + '/'))
-    if (!tabs.value.some(t => t.id === activeTab.value)) activeTab.value = tabs.value.at(-1)?.id ?? null
-  }
-
   async function refreshChanges() {
     tree.value = await api.tree()
     changes.value = (await guard(api.changes())) ?? []
   }
 
-  async function track(root: string) { await guard(api.trackChanges(root)); roots.value = await api.listRoots(); await refreshChanges() }
+  const { addFolder, removeFolder, updateFolder, track } = folderActions({ api: () => api, roots, tabs, activeTab, guard, refreshChanges })
 
   // ----- tabs and files -----
   async function openFile(path: string, kind: Tab['kind'] = 'file') {
@@ -142,6 +119,8 @@ export const useApp = defineStore('app', () => {
     if (!(path in texts) || texts[path].dirty) return
     const text = await guard(api.readFile(path)); if (text !== undefined) texts[path] = { text, dirty: false }
   }
+  /** After staged files are saved: open tabs, the tree and Changes catch up. */
+  async function afterSave() { for (const p of Object.keys(texts)) await reloadFile(p); await refreshChanges() }
   async function revert(path: string) { await guard(api.revertFile(path)); await reloadFile(path); await refreshChanges() }
   const fileDiff = (path: string) => api.fileDiff(path)
   async function renamePath(from: string, to: string) {
@@ -164,18 +143,30 @@ export const useApp = defineStore('app', () => {
 
   // ----- sessions -----
   function setRight(t: RightTab) { right.value = t; showRight.value = true; keep('psi.right', t) }
-  function newSession() { currentId.value = null; view.value = 'home'; useNav().go('chat') }
+  /** Asks first when the current session's staged files would be thrown away. */
+  async function newSession() {
+    if (!(await useStaged().okToDrop(currentId.value, 'Start a new session'))) return false
+    currentId.value = null; view.value = 'home'; useNav().go('pencil'); return true
+  }
   async function openSession(id: string) {
-    currentId.value = id; view.value = 'session'; useNav().go('chat')
+    currentId.value = id; view.value = 'session'; useNav().go('pencil')
     if (!items[id]) await loadItems(id)
+    void useStaged().refresh(id)
   }
   async function setPerm(m: PermMode) { perm.value = m; keep('psi.perm', m); await api.setPolicy(m) }
   function setAgent(id: string) { agentId.value = id; keep('psi.agent', id) }
-  async function markDone(id: string, done: boolean) { await api.updateSession(id, undefined, done ? 'done' : 'active'); sessions.value = await api.listSessions() }
+  /** Done also stops the session's agent: ask first when staged files would be lost. */
+  async function markDone(id: string, done: boolean) {
+    if (done && !(await useStaged().okToDrop(id, 'Stop the agent'))) return
+    if (done) await api.stopAgent(id)
+    await api.updateSession(id, undefined, done ? 'done' : 'active'); sessions.value = await api.listSessions()
+  }
 
   /** Start a session from the home composer, or continue the current one. */
   async function send(text: string) {
     text = text.trim(); if (!text || !primary.value) return
+    // Terminal-mode agents (aider, Crush) have no chat: open their terminal instead.
+    if (!current.value && useAgents().cards.find(c => c.id === agentId.value)?.terminal) { useTerm().open(agentId.value); return }
     let s = current.value
     if (!s || view.value !== 'session') {
       const created = await guard(api.createSession(text.slice(0, 48), agentId.value)); if (!created) return
@@ -183,10 +174,10 @@ export const useApp = defineStore('app', () => {
     }
     await sendTo(s, text)
   }
-  async function sendTo(s: Session, text: string) {
+  /** `again`: resend after sign-in, without a second copy of the message. */
+  async function sendTo(s: Session, text: string, again = false) {
     const sid = s.id, list = (items[sid] ??= [])
-    list.push({ t: 'user', text })
-    await api.saveMessage(sid, 'user', { text })
+    if (!again) { list.push({ t: 'user', text }); await api.saveMessage(sid, 'user', { text }) }
     running[sid] = true
     try {
       await api.prompt(sid, s.agent, text, e => onEvent(sid, e))
@@ -203,6 +194,12 @@ export const useApp = defineStore('app', () => {
     if (next) await sendTo(s, next)
   }
   const followUp: Record<string, string> = {}
+  /** A note for the agent: sent now, or once the running turn ends. */
+  async function sendNote(sid: string, text: string) {
+    const s = sessions.value.find(x => x.id === sid); if (!s) return
+    if (running[sid]) followUp[sid] = text
+    else await sendTo(s, text)
+  }
   async function cancel() {
     const sid = view.value === 'team' ? team.value?.members[teamTarget.value]?.sessionId : currentId.value
     if (sid) await api.cancel(sid)
@@ -211,7 +208,7 @@ export const useApp = defineStore('app', () => {
   // ----- teams: one session (and one agent process) per member -----
   const saveTeams = () => keep('psi.teams', teams.value)
   async function openTeam(id: string) {
-    teamId.value = id; view.value = 'team'; teamTarget.value = 0; useNav().go('chat')
+    teamId.value = id; view.value = 'team'; teamTarget.value = 0; useNav().go('pencil')
     const t = team.value; if (!t || !primary.value) return
     waking.value = true
     for (const m of t.members) {
@@ -247,12 +244,15 @@ export const useApp = defineStore('app', () => {
   function onEvent(sid: string, e: AcpEvent) {
     const list = (items[sid] ??= [])
     applyEvent(list, e, {
+      lastText: [...list].reverse().find(i => i.t === 'user')?.text,
       fileWritten: p => { void reloadFile(p); void refreshChanges() },
+      fileStaged: f => useStaged().onStaged(sid, f),
+      writtenOutside: () => { void useStaged().refresh(sid); void refreshChanges() },
       selfApproves: () => {
         const agent = sessions.value.find(s => s.id === sid)?.agent ?? '', key = 'psi.warned.' + agent
         if (localStorage.getItem(key)) return
         localStorage.setItem(key, '1')
-        list.push({ t: 'note', level: 'warn', text: `${agentName(agent)} approves its own edits: it wrote without asking. psi lets it write only in git-tracked folders, so every change can be reverted in Changes.` })
+        list.push({ t: 'note', level: 'warn', text: `${agentName(agent)} approves its own edits: it wrote without asking. psi staged the write all the same: nothing reaches disk until you approve it.` })
       },
     })
   }
@@ -264,16 +264,20 @@ export const useApp = defineStore('app', () => {
     await api.answerPermission(item.requestId, decision)
   }
 
-  // ----- settings -----
-  async function setKey(k: string) { await guard(api.setOddityKey(k)); keyPrefix.value = (await api.oddityStatus()).keyPrefix }
-  const testModels = () => api.oddityModels(oddityUrl.value)
-  function setName(n: string) { userName.value = n; keep('psi.name', n) }
-  function setOddityUrl(u: string) { oddityUrl.value = u; keep('psi.oddity', u) }
+  /** Own sign-in: the agent runs its login (often in the browser), then the message goes again. */
+  async function signIn(item: Extract<Item, { t: 'signin' }>, methodId: string) {
+    const sid = Object.keys(items).find(k => items[k].includes(item)); const s = sessions.value.find(x => x.id === sid)
+    if (!sid || !s) return
+    item.done = 'Signing in…'
+    try { await api.signIn(sid, methodId) } catch (e) { item.done = undefined; error.value = String(e); return }
+    item.done = 'Signed in'
+    if (item.text) await sendTo(s, item.text, true)
+  }
 
   return {
     ready, real, roots, included, primary, rootOf, shortPath, tree, changes, sessions, agents, items, running, currentId, view, right, showSide, showRight, agentId, perm,
-    userName, oddityUrl, keyPrefix, tabs, activeTab, texts, error, current, timeline, agentName,
+    tabs, activeTab, texts, error, current, timeline, agentName,
     init, addFolder, removeFolder, updateFolder, draftAppend, openWith, renamePath, deletePath, openIn, addToChat, teams, team, teamId, teamTarget, teamLayout, waking, openTeam, createTeam, addMember, removeMember, sendTeam, refreshChanges, track, openFile, closeTab, edit, save, revert, fileDiff, setRight, newSession, openSession,
-    setPerm, setAgent, markDone, send, cancel, answer, setKey, testModels, setName, setOddityUrl,
+    setPerm, setAgent, markDone, send, sendNote, afterSave, cancel, answer, signIn,
   }
 })

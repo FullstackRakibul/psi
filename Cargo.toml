@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/psi-core", "src-tauri"]
+members = ["crates/psi-core", "crates/xtask", "src-tauri"]
 
 [workspace.dependencies]
 anyhow = "1"

@@ -11,6 +11,7 @@ import { rust } from '@codemirror/lang-rust'
 import { vue } from '@codemirror/lang-vue'
 import { oneDark } from '@codemirror/theme-one-dark'
 import { useApp } from '../stores/app'
+import { useTheme } from '../stores/theme'
 import DiffView from './DiffView.vue'
 import Md from './Md.vue'
 
@@ -18,7 +19,7 @@ const app = useApp()
 const host = ref<HTMLElement | null>(null)
 const view = shallowRef<EditorView | null>(null)
 const tab = computed(() => app.tabs.find(t => t.id === app.activeTab) ?? null)
-const dark = matchMedia('(prefers-color-scheme: dark)').matches
+const theme = useTheme()
 
 function lang(p: string): Extension {
   if (/\.(ts|tsx|js|jsx|mjs)$/.test(p)) return javascript({ typescript: /\.tsx?$/.test(p), jsx: /x$/.test(p) })
@@ -40,7 +41,7 @@ function mount() {
     state: EditorState.create({
       doc: app.texts[path]?.text ?? '',
       extensions: [
-        basicSetup, lang(path), dark ? oneDark : [],
+        basicSetup, lang(path), theme.active === 'dark' ? oneDark : [],
         keymap.of([{ key: 'Mod-s', preventDefault: true, run: () => { void app.save(path); return true } }]),
         EditorView.updateListener.of(u => { if (u.docChanged) app.edit(path, u.state.doc.toString()) }),
         EditorView.theme({ '&': { height: '100%', fontSize: '13px' }, '.cm-scroller': { fontFamily: 'var(--mono)' } }),
@@ -48,7 +49,8 @@ function mount() {
     }),
   })
 }
-watch([() => app.activeTab, host], mount, { flush: 'post' })
+// The editor follows the app theme, not only the OS.
+watch([() => app.activeTab, host, () => theme.active], mount, { flush: 'post' })
 // An agent wrote the file while it is open and unedited: show the new text.
 watch(() => tab.value && app.texts[tab.value.path]?.text, txt => {
   const v = view.value

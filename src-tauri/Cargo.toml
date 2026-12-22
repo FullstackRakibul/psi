@@ -1,11 +1,12 @@
 [package]
-name = "psi-desktop"
+name = "psi-pencil"
 version = "0.1.0"
 edition = "2021"
-description = "psi-desktop: personal agent workspace (Tauri v2 shell over psi-core)"
+license = "GPL-3.0-or-later"
+description = "psi pencil: personal agent workspace (Tauri v2 shell over psi-core)"
 
 [lib]
-name = "psi_desktop_lib"
+name = "psi_pencil_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
@@ -13,8 +14,12 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 psi-core = { path = "../crates/psi-core" }
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
+# Ctrl+Shift+Space opens quick chat from anywhere.
+tauri-plugin-global-shortcut = "2"
+# "Start with Windows/Linux" in Settings.
+tauri-plugin-autostart = "2"
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

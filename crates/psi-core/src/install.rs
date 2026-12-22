@@ -29,7 +29,7 @@ const MARKER: &str = "installed.json";
 pub fn check_node() -> Result<String> {
     let out = std::process::Command::new(if cfg!(windows) { "node.exe" } else { "node" }).arg("--version").output();
     let v = out.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
-    let Some(v) = v else { bail!("Node.js is not installed. Get Node 18 or newer from https://nodejs.org, then restart psi-desktop.") };
+    let Some(v) = v else { bail!("Node.js is not installed. Get Node 18 or newer from https://nodejs.org, then restart psi pencil.") };
     let major: u32 = v.trim_start_matches('v').split('.').next().and_then(|m| m.parse().ok()).unwrap_or(0);
     if major < 18 {
         bail!("Node.js {v} is too old. Get Node 18 or newer from https://nodejs.org.");
@@ -43,7 +43,7 @@ pub fn check_uv() -> Result<String> {
     out.ok()
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .ok_or_else(|| anyhow!("uv is not installed. Get it from https://docs.astral.sh/uv/, then restart psi-desktop."))
+        .ok_or_else(|| anyhow!("uv is not installed. Get it from https://docs.astral.sh/uv/, then restart psi pencil."))
 }
 
 /// Every installed agent under `dir`.

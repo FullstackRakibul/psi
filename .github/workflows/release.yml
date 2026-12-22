@@ -1,0 +1,86 @@
+# Builds psi pencil for Windows, macOS (Apple Silicon + Intel) and Linux with the
+# pandulipi agent inside, then puts every installer on one draft GitHub Release.
+# Every job runs the same commands you run at home: `cargo xtask agent` + `cargo xtask release`.
+# Start it: push a tag like v0.2.0, or press "Run workflow" in the Actions tab.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: macos-latest
+            target: x86_64-apple-darwin
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Linux build packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev pkg-config patchelf rpm
+
+      - run: npm ci
+
+      - name: Build the pandulipi agent
+        run: cargo xtask agent --target ${{ matrix.target }}
+
+      - name: Build installers
+        run: cargo xtask release --target ${{ matrix.target }} --with-agent
+        # To sign later, add these secrets and tauri picks them up:
+        # macOS:   APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY,
+        #          APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID
+        # Windows: set bundle.windows.certificateThumbprint or signCommand in tauri.conf.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: psi-pencil-${{ matrix.target }}
+          path: release/psi-pencil-*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: One checksum file for everything
+        run: cd release && sha256sum psi-pencil-* > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('build-{0}', github.run_number) }}
+          name: psi pencil ${{ github.ref_type == 'tag' && github.ref_name || format('build {0}', github.run_number) }}
+          draft: true
+          files: release/*

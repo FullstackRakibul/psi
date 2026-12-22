@@ -35,12 +35,19 @@ pub struct ReviewState {
     pub approved_chat: AtomicBool,
     /// Set the first time the agent writes without a decision.
     pub self_approves: AtomicBool,
+    /// The agent wrote through psi (`fs/write_text_file`) during this turn.
+    pub wrote_this_turn: AtomicBool,
+    /// "Writes through psi": earned after a turn in which the agent wrote through
+    /// psi and changed nothing outside it; lost when it writes outside again.
+    /// Until then every edit request shows its card.
+    pub trusted: AtomicBool,
 }
 
 impl ReviewState {
     /// Called when a new prompt starts: a past approval does not cover new edits.
     pub fn new_turn(&self) {
         self.approved_turn.store(false, Ordering::Relaxed);
+        self.wrote_this_turn.store(false, Ordering::Relaxed);
     }
     pub fn decided(&self) -> bool {
         self.approved_turn.load(Ordering::Relaxed) || self.approved_chat.load(Ordering::Relaxed)
@@ -111,7 +118,8 @@ pub fn in_git_repo(path: &Path) -> bool {
     git2::Repository::discover(path).is_ok()
 }
 
-/// A write that no decision covers: allowed only inside a git repository.
+/// A write that no decision covers, by an agent that has not earned "writes
+/// through psi": allowed only inside a git repository, so Revert always works.
 pub(super) fn check_undecided_write(roots: &MultiRoot, path: &str) -> Result<()> {
     let r = roots.guard_write(path)?;
     let root = roots.root(&r.root)?;
@@ -169,7 +177,7 @@ mod tests {
     }
 
     #[test]
-    fn undecided_writes_need_a_git_repo() {
+    fn self_approvers_need_git_repos() {
         let plain = tempfile::tempdir().unwrap();
         let repo = tempfile::tempdir().unwrap();
         git2::Repository::init(repo.path()).unwrap();
@@ -177,8 +185,12 @@ mod tests {
         m.add(plain.path(), "plain").unwrap();
         m.add(repo.path(), "repo").unwrap();
         assert!(check_undecided_write(&m, &repo.path().join("a.txt").to_string_lossy()).is_ok());
-        let err = check_undecided_write(&m, &plain.path().join("a.txt").to_string_lossy()).unwrap_err().to_string();
+        let why = check_undecided_write(&m, &plain.path().join("a.txt").to_string_lossy()).unwrap_err().to_string();
+        assert!(why.contains("approves its own edits"), "{why}");
+        let err = check_self_approver(&m, "Copilot").unwrap_err().to_string();
         assert!(err.contains("approves its own edits"), "{err}");
-        assert!(check_self_approver(&m, "Copilot").is_err());
+        let (mut only, _) = MultiRoot::from_infos(vec![]);
+        only.add(repo.path(), "repo").unwrap();
+        assert!(check_self_approver(&only, "Copilot").is_ok());
     }
 }

@@ -78,7 +78,7 @@ async function revert(p: string) { const k = sig(p); await app.revert(p); viewed
           <span class="plus">+{{ current.added }}</span><span class="minus">−{{ current.deleted }}</span>
           <span class="grow" />
           <label class="vw"><input type="checkbox" :checked="isViewed(current.abs)" @change="toggleViewed(current.abs)" /> Viewed</label>
-          <Button size="sm" @click="app.openFile(current.abs); nav.go('chat')">Open</Button>
+          <Button size="sm" @click="app.openFile(current.abs); nav.go('pencil')">Open</Button>
           <Button size="sm" variant="danger" @click="revert(current.abs)">Revert</Button>
         </header>
         <div class="body scroll">

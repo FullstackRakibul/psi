@@ -60,7 +60,7 @@ pub fn track(root: &Path) -> Result<()> {
     let tree = repo.find_tree(index.write_tree()?)?;
     let sig = repo
         .signature()
-        .or_else(|_| Signature::now("psi-desktop", "psi@localhost"))?;
+        .or_else(|_| Signature::now("psi pencil", "psi@localhost"))?;
     let parent = repo.head().ok().and_then(|h| h.peel_to_commit().ok());
     let parents: Vec<&git2::Commit> = parent.iter().collect();
     repo.commit(Some("HEAD"), &sig, &sig, "psi baseline", &tree, &parents)?;
@@ -139,6 +139,25 @@ pub(crate) fn patch_changes(diff: &git2::Diff, mark_untracked: bool) -> Result<V
 pub(crate) fn diff_lines(diff: &git2::Diff) -> Result<Vec<DiffLine>> {
     let mut out = Vec::new();
     diff.print(git2::DiffFormat::Patch, |_, _, line| {
+        let kind = line.origin();
+        if matches!(kind, ' ' | '+' | '-') {
+            out.push(DiffLine {
+                kind,
+                old: line.old_lineno(),
+                new: line.new_lineno(),
+                text: String::from_utf8_lossy(line.content()).trim_end_matches(['\n', '\r']).to_string(),
+            });
+        }
+        true
+    })?;
+    Ok(out)
+}
+
+/// The diff between two texts (a staged file against what is on disk), no repository needed.
+pub fn text_diff(old: &str, new: &str) -> Result<Vec<DiffLine>> {
+    let mut out = Vec::new();
+    let mut patch = Patch::from_buffers(old.as_bytes(), None, new.as_bytes(), None, None)?;
+    patch.print(&mut |_, _, line| {
         let kind = line.origin();
         if matches!(kind, ' ' | '+' | '-') {
             out.push(DiffLine {

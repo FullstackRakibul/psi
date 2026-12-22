@@ -2,7 +2,9 @@
 //! and the Oddity key in the OS keychain.
 
 use crate::{e, AppState, Res};
-use psi_core::agents::{catalog, load_custom, AgentCard};
+use psi_core::agents::connect::{self, Choices, Connection, Ctx, Ready};
+use psi_core::agents::{catalog, load_custom, AgentCard, Launch};
+use psi_core::oddity::{check_key, key_prefix, Routes, Settings};
 use psi_core::install::{install, installed, uninstall};
 use psi_core::registry::{platform, Registry};
 use serde::Serialize;
@@ -21,6 +23,10 @@ impl AgentDirs {
     }
     fn installs(&self) -> PathBuf {
         self.data.join("agents")
+    }
+    /// Built-in routes, unless the app data folder has its own oddity-routes.json.
+    pub(crate) fn routes(&self) -> Routes {
+        Routes::load(Some(&self.data)).unwrap_or_default()
     }
 }
 
@@ -54,21 +60,59 @@ async fn cards(state: &AppState, force: bool) -> (Vec<AgentCard>, Option<String>
             vec![]
         }
     };
-    let list = catalog(reg.as_ref(), &custom, &installed(&state.dirs.installs()), platform());
+    let list = catalog(reg.as_ref(), &custom, &installed(&state.dirs.installs()), platform(), &state.dirs.routes());
     if let (Some(r), Ok(mut slot)) = (reg, state.registry.lock()) {
         *slot = Some(r);
     }
     (list, notice)
 }
 
-/// The card for `id`, from the registry already in memory (no network).
-pub(crate) fn card(state: &AppState, id: &str) -> Res<AgentCard> {
+/// Every card, from the registry already in memory (no network).
+pub(crate) fn all_cards(state: &AppState) -> Res<Vec<AgentCard>> {
     let reg = state.registry.lock().map_err(e)?.clone();
     let custom = load_custom(&state.dirs.data).map_err(e)?;
-    catalog(reg.as_ref(), &custom, &installed(&state.dirs.installs()), platform())
-        .into_iter()
-        .find(|c| c.id == id)
-        .ok_or_else(|| format!("unknown agent {id}"))
+    Ok(catalog(reg.as_ref(), &custom, &installed(&state.dirs.installs()), platform(), &state.dirs.routes()))
+}
+
+/// The card for `id`, from the registry already in memory (no network).
+pub(crate) fn card(state: &AppState, id: &str) -> Res<AgentCard> {
+    all_cards(state)?.into_iter().find(|c| c.id == id).ok_or_else(|| format!("unknown agent {id}"))
+}
+
+/// How `card` would start now: its launch with the Oddity route applied, or why it cannot.
+pub(crate) fn plan(state: &AppState, card: &AgentCard) -> Res<(Launch, Connection)> {
+    let (key, settings, routes, choices) = (oddity_key(), Settings::load(&state.dirs.data), state.dirs.routes(), Choices::load(&state.dirs.data));
+    let roots = state.roots()?;
+    let ctx = Ctx { key: key.as_deref(), settings: &settings, routes: &routes, choices: &choices, roots: &roots };
+    connect::plan(card, &ctx).map_err(|err| format!("{err:#}"))
+}
+
+/// Whether the agent can start, and if not, exactly why (missing Node, no key, no route, …).
+#[tauri::command]
+pub fn agent_ready(id: String, state: State<'_, AppState>) -> Res<Ready> {
+    let card = card(&state, &id)?;
+    let (key, settings, routes, choices) = (oddity_key(), Settings::load(&state.dirs.data), state.dirs.routes(), Choices::load(&state.dirs.data));
+    let roots = state.roots()?;
+    Ok(connect::ready(&card, &Ctx { key: key.as_deref(), settings: &settings, routes: &routes, choices: &choices, roots: &roots }))
+}
+
+/// For agents that offer both: use the Oddity key or the agent's own sign-in.
+#[tauri::command]
+pub fn set_connection(id: String, connection: Connection, state: State<'_, AppState>) -> Res<Ready> {
+    let mut choices = Choices::load(&state.dirs.data);
+    choices.0.insert(id.clone(), connection);
+    choices.save(&state.dirs.data).map_err(e)?;
+    agent_ready(id, state)
+}
+
+#[tauri::command]
+pub fn oddity_settings(state: State<'_, AppState>) -> Settings {
+    Settings::load(&state.dirs.data)
+}
+
+#[tauri::command]
+pub fn set_oddity_settings(settings: Settings, state: State<'_, AppState>) -> Res<()> {
+    settings.save(&state.dirs.data).map_err(e)
 }
 
 #[tauri::command]
@@ -92,11 +136,22 @@ pub async fn uninstall_agent(id: String, state: State<'_, AppState>) -> Res<Agen
     list_agents(false, state).await
 }
 
-const KEYRING_SERVICE: &str = "psi-desktop";
+const KEYRING_SERVICE: &str = "psi-pencil";
+/// The name used before the rename; a key found there is moved once.
+const OLD_KEYRING_SERVICE: &str = "psi-desktop";
 const KEYRING_USER: &str = "oddity";
 
 pub(crate) fn oddity_key() -> Option<String> {
-    keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER).ok()?.get_password().ok()
+    let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER).ok()?;
+    if let Ok(key) = entry.get_password() {
+        return Some(key);
+    }
+    let old = keyring::Entry::new(OLD_KEYRING_SERVICE, KEYRING_USER).ok()?;
+    let key = old.get_password().ok()?;
+    if entry.set_password(&key).is_ok() {
+        let _ = old.delete_credential();
+    }
+    Some(key)
 }
 
 #[derive(Serialize)]
@@ -107,7 +162,7 @@ pub struct OddityStatus {
 
 #[tauri::command]
 pub fn oddity_status() -> OddityStatus {
-    OddityStatus { key_prefix: oddity_key().map(|k| format!("{}…", k.chars().take(8).collect::<String>())) }
+    OddityStatus { key_prefix: oddity_key().map(|k| key_prefix(&k)) }
 }
 
 #[tauri::command]
@@ -115,12 +170,12 @@ pub fn set_oddity_key(key: String) -> Res<()> {
     let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER).map_err(e)?;
     if key.trim().is_empty() {
         let _ = entry.delete_credential();
+        if let Ok(old) = keyring::Entry::new(OLD_KEYRING_SERVICE, KEYRING_USER) {
+            let _ = old.delete_credential();
+        }
         return Ok(());
     }
-    if !key.starts_with("odd_") {
-        return Err("only odd_… gateway keys are stored here; provider keys stay on the Oddity server".into());
-    }
-    entry.set_password(key.trim()).map_err(e)
+    entry.set_password(&check_key(&key).map_err(e)?).map_err(e)
 }
 
 #[tauri::command]

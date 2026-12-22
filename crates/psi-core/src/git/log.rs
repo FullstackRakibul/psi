@@ -17,7 +17,7 @@ fn open(root: &Path) -> Result<Repository> {
 
 /// Names and addresses coding agents commit under. Matching is by substring,
 /// case ignored, on the author and on Co-Authored-By trailers.
-const AGENT_MARKS: &[&str] = &["noreply@anthropic.com", "claude", "gemini", "pandulipi", "codex", "copilot", "[bot]", "psi-desktop", "psi@localhost"];
+const AGENT_MARKS: &[&str] = &["noreply@anthropic.com", "claude", "gemini", "pandulipi", "codex", "copilot", "[bot]", "psi-desktop", "psi pencil", "psi@localhost"];
 
 fn is_agent(author: &str, email: &str, message: &str) -> bool {
     let hit = |s: &str| {

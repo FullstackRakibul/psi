@@ -1,7 +1,12 @@
 use super::*;
+use crate::oddity::Routes;
 
 fn reg() -> Registry {
     Registry::parse(include_str!("../../tests/fixtures/registry.json")).unwrap()
+}
+
+fn routes() -> Routes {
+    Routes::load(None).unwrap()
 }
 
 fn custom(id: &str, command: &str, args: &[&str]) -> CustomAgent {
@@ -11,7 +16,7 @@ fn custom(id: &str, command: &str, args: &[&str]) -> CustomAgent {
 #[test]
 fn starters_come_first_and_the_registry_wins() {
     let r = reg();
-    let cards = catalog(Some(&r), &[], &[], Some("windows-x86_64"));
+    let cards = catalog(Some(&r), &[], &[], Some("windows-x86_64"), &routes());
     assert_eq!(cards[0].id, "pandulipi");
     assert_eq!(cards[0].route, Route::Oddity);
     assert!(cards[0].launch.is_some(), "pandulipi has a fixed command");
@@ -31,7 +36,7 @@ fn starters_come_first_and_the_registry_wins() {
     assert!(fast >= STARTERS.len());
     assert_eq!(cards[fast].install, InstallKind::Uvx);
     // A binary with no sha256 is never offered.
-    let linux = catalog(Some(&r), &[], &[], Some("linux-x86_64"));
+    let linux = catalog(Some(&r), &[], &[], Some("linux-x86_64"), &routes());
     assert_eq!(linux.iter().find(|c| c.id == "cortex-code").unwrap().install, InstallKind::Unavailable);
     // Every card states its licence and route.
     assert!(cards.iter().all(|c| !c.license.is_empty()), "{:?}", cards.iter().filter(|c| c.license.is_empty()).map(|c| &c.id).collect::<Vec<_>>());
@@ -49,7 +54,7 @@ fn custom_agents_win_and_installed_agents_get_a_launch() {
         env: BTreeMap::new(),
     }];
     let mine = vec![custom("gemini", "gemini.cmd", &["--acp"]), custom("my-agent", "my-agent", &["--stdio"])];
-    let cards = catalog(Some(&r), &mine, &installed, Some("windows-x86_64"));
+    let cards = catalog(Some(&r), &mine, &installed, Some("windows-x86_64"), &routes());
     let gemini: Vec<_> = cards.iter().filter(|c| c.id == "gemini").collect();
     assert_eq!(gemini.len(), 1);
     assert_eq!(gemini[0].source, Source::Custom);
@@ -63,7 +68,7 @@ fn custom_agents_win_and_installed_agents_get_a_launch() {
 
 #[test]
 fn offline_with_no_registry_still_lists_the_starters() {
-    let cards = catalog(None, &[], &[], None);
+    let cards = catalog(None, &[], &[], None, &routes());
     assert_eq!(cards.len(), STARTERS.len());
     assert!(cards.iter().all(|c| c.source == Source::Starter));
 }

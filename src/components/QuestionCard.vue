@@ -19,6 +19,9 @@ const diffs = computed<{ path: string; lines: DiffLine[]; added: number; deleted
   const lines = lineDiff(c.oldText ?? '', c.newText ?? '')
   return { path: c.path as string, lines, ...stats(lines) }
 }))
+/** Totals across every file and folder in this review, as on a pull request. */
+const total = computed(() => diffs.value.reduce((t, d) => ({ a: t.a + d.added, d: t.d + d.deleted }), { a: 0, d: 0 }))
+const folders = computed(() => [...new Set(diffs.value.map(d => app.rootOf(d.path)?.label).filter(Boolean))])
 const LABEL: Record<Decision, string> = { approve: 'Approved', approveChat: 'Approved for this chat', requestChanges: 'Changes requested', deny: 'Denied' }
 const decide = (d: Decision) => void app.answer(props.item, d, LABEL[d], d === 'requestChanges' ? note.value : '')
 </script>
@@ -27,6 +30,7 @@ const decide = (d: Decision) => void app.answer(props.item, d, LABEL[d], d === '
   <div class="q" :class="{ done: item.answer }">
     <div class="k">Review</div>
     <h4>{{ call.title ?? 'The agent wants to make a change' }}</h4>
+    <p v-if="diffs.length" class="sum">{{ diffs.length }} file{{ diffs.length > 1 ? 's' : '' }} <span class="plus">+{{ total.a }}</span> <span class="minus">−{{ total.d }}</span><template v-if="folders.length"> · {{ folders.join(', ') }}</template></p>
     <div v-for="d in diffs" :key="d.path" class="diff">
       <button class="dh" @click="showDiff = !showDiff"><code>{{ app.shortPath(d.path) }}</code> <span class="plus">+{{ d.added }}</span> <span class="minus">−{{ d.deleted }}</span> {{ showDiff ? '▾' : '▸' }}</button>
       <div v-if="showDiff" class="lines">
@@ -58,7 +62,8 @@ const decide = (d: Decision) => void app.answer(props.item, d, LABEL[d], d === '
 .q { border: 1px solid var(--border); background: var(--bg); border-radius: var(--radius); padding: 12px 14px; box-shadow: var(--shadow); }
 .q.done { opacity: .8; box-shadow: none; }
 .k { font-size: 12px; font-weight: 600; color: var(--attention); text-transform: uppercase; letter-spacing: .04em; }
-h4 { margin: 2px 0 10px; font-size: 15px; }
+h4 { margin: 2px 0 6px; font-size: 15px; }
+.sum { margin: 0 0 10px; font-size: 13px; color: var(--muted); }
 .diff { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; margin-bottom: 10px; }
 .dh { display: flex; gap: 8px; align-items: center; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--border); background: var(--subtle); padding: 6px 10px; font-size: 12.5px; }
 .lines { max-height: 260px; overflow: auto; font: 12px/1.6 var(--mono); }

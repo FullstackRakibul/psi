@@ -1,10 +1,12 @@
 //! Client side of the Agent Client Protocol (ACP): newline-delimited JSON-RPC 2.0
-//! over an agent's stdin/stdout. psi-desktop is the *client*: it sends prompts,
+//! over an agent's stdin/stdout. psi pencil is the *client*: it sends prompts,
 //! and answers the agent's file reads, file writes and permission requests.
 //!
 //! Agents that speak ACP: `agent acp` (pandulipi), Claude Code through an ACP
 //! adapter, Gemini CLI, and others. Each one is configured by command + args.
 
+use crate::snapshot::{Outside, OutsideFile};
+use crate::staging::{StagedFile, Staging};
 use crate::workspace::SharedRoots;
 use anyhow::{anyhow, bail, Result};
 use serde::Serialize;
@@ -28,11 +30,18 @@ pub enum AcpEvent {
     Permission { request_id: String, params: Value },
     FileRead { path: String },
     FileWritten { path: String },
+    /// A write waiting in staging for the user's review (Ask mode).
+    FileStaged { file: StagedFile },
     /// A read or write that the guard or the permission mode refused.
     Refused { path: String, reason: String },
-    /// Sent once per chat: the agent wrote without asking. Its writes are
-    /// limited to git-tracked folders from now on.
+    /// Sent once per chat: the agent wrote without asking. Until it has earned
+    /// "writes through psi", such writes are allowed only in git-tracked folders.
     SelfApproves,
+    /// After a turn: files the agent changed with its own tools, not through psi.
+    WrittenOutside { files: Vec<OutsideFile> },
+    /// The agent needs its own sign-in. `methods` are ACP auth methods
+    /// (`id`, `name`, `description`); answer with `agent_sign_in`.
+    SignIn { methods: Value },
     Stderr { line: String },
     Exited,
 }
@@ -42,7 +51,8 @@ pub enum AcpEvent {
 pub struct Policy {
     /// "Read only": every write and every edit permission is refused.
     pub read_only: AtomicBool,
-    /// "Auto-approve edits": permission requests are answered "allow once" without asking.
+    /// "Auto-approve edits": permission requests are answered "allow once" and
+    /// writes go straight to disk. Otherwise writes wait in staging.
     pub auto_approve: AtomicBool,
 }
 
@@ -57,6 +67,12 @@ pub struct AcpClient {
     perms: PermissionHub,
     /// This chat's approvals, and whether the agent approves its own edits.
     pub review: Arc<ReviewState>,
+    /// Writes waiting for approval (Review writes mode).
+    pub staging: Arc<Staging>,
+    /// Files changed during a turn without coming through psi.
+    pub outside: Arc<Outside>,
+    roots: SharedRoots,
+    events: mpsc::UnboundedSender<AcpEvent>,
 }
 
 pub struct AgentCommand<'a> {
@@ -98,6 +114,10 @@ impl AcpClient {
             policy,
             perms,
             review: Arc::default(),
+            staging: Arc::default(),
+            outside: Arc::default(),
+            roots: roots.clone(),
+            events: events.clone(),
         });
 
         let ev = events.clone();
@@ -127,7 +147,7 @@ impl AcpClient {
         self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })).await?;
         match rx.await {
             Ok(Ok(v)) => Ok(v),
-            Ok(Err(e)) => bail!("{method} failed: {}", e["message"].as_str().unwrap_or("agent error")),
+            Ok(Err(e)) => Err(RpcError { code: e["code"].as_i64().unwrap_or(0), message: format!("{method} failed: {}", e["message"].as_str().unwrap_or("agent error")) }.into()),
             Err(_) => bail!("the agent stopped before answering {method}"),
         }
     }
@@ -147,6 +167,17 @@ impl AcpClient {
         .await
     }
 
+    /// The sign-in methods the agent offered in its `initialize` answer.
+    pub fn auth_methods(init: &Value) -> Vec<Value> {
+        init["authMethods"].as_array().cloned().unwrap_or_default()
+    }
+
+    /// Run one of the agent's own sign-in methods. The agent does the login
+    /// (often in the browser); psi stores nothing.
+    pub async fn authenticate(&self, method_id: &str) -> Result<()> {
+        self.request("authenticate", json!({ "methodId": method_id })).await.map(|_| ())
+    }
+
     /// True when the `initialize` answer advertises
     /// `agentCapabilities.sessionCapabilities.additionalDirectories`.
     pub fn supports_extra_dirs(init: &Value) -> bool {
@@ -162,15 +193,6 @@ impl AcpClient {
         }
         let r = self.request("session/new", params).await?;
         r["sessionId"].as_str().map(String::from).ok_or_else(|| anyhow!("agent returned no sessionId"))
-    }
-
-    /// Resolves when the turn ends; updates stream as [`AcpEvent::Update`] meanwhile.
-    pub async fn prompt(&self, session_id: &str, text: &str) -> Result<String> {
-        self.review.new_turn();
-        let r = self
-            .request("session/prompt", json!({ "sessionId": session_id, "prompt": [{ "type": "text", "text": text }] }))
-            .await?;
-        Ok(r["stopReason"].as_str().unwrap_or("end_turn").to_string())
     }
 
     pub async fn cancel(&self, session_id: &str) -> Result<()> {
@@ -228,8 +250,32 @@ async fn read_loop(me: Arc<AcpClient>, stdout: ChildStdout, roots: SharedRoots, 
     let _ = ev.send(AcpEvent::Exited);
 }
 
+/// An error answer from the agent, with its JSON-RPC code.
+#[derive(Debug, Clone)]
+pub struct RpcError {
+    pub code: i64,
+    pub message: String,
+}
+
+impl std::fmt::Display for RpcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for RpcError {}
+
+/// ACP's `auth_required`: the agent needs its own sign-in first.
+pub const AUTH_REQUIRED: i64 = -32000;
+
+/// True when `err` is the agent asking for its own sign-in.
+pub fn needs_sign_in(err: &anyhow::Error) -> bool {
+    err.downcast_ref::<RpcError>().is_some_and(|e| e.code == AUTH_REQUIRED)
+}
+
 mod handle;
 mod review;
+mod turn;
 use handle::handle;
 pub use review::{check_self_approver, in_git_repo, Decision, PermissionHub, ReviewState};
 pub(crate) use handle::lock;

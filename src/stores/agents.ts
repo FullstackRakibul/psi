@@ -3,7 +3,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { backend, type Backend } from '../lib/api'
-import type { AgentCard, AgentList } from '../lib/types'
+import type { AgentCard, AgentList, Connection, Ready } from '../lib/types'
 
 export const useAgents = defineStore('agents', () => {
   const cards = ref<AgentCard[]>([])
@@ -12,10 +12,23 @@ export const useAgents = defineStore('agents', () => {
   /** Ids with an install or uninstall in flight. */
   const busy = ref(new Set<string>())
   const loading = ref(false)
+  /** Why each agent can or cannot start, from psi-core. */
+  const ready = ref<Record<string, Ready>>({})
   /** What chat can start: installed, and not a terminal-mode agent. */
   const runnable = computed(() => cards.value.filter(c => c.launch && !c.terminal))
+  /** What the composer's agent picker offers: ACP agents and terminal-mode agents that have a command. */
+  const pickable = computed(() => cards.value.filter(c => c.launch))
 
-  function take(l: AgentList) { cards.value = l.cards; notice.value = l.notice }
+  function take(l: AgentList) { cards.value = l.cards; notice.value = l.notice; void checkAll() }
+  async function check(id: string) {
+    // Await first, then merge: parallel checks must not overwrite each other.
+    try { const r = await (await backend).agentReady(id); ready.value = { ...ready.value, [id]: r } } catch { /* unknown agent */ }
+  }
+  /** Re-check after anything that changes the answer: key, folders, installs, settings. */
+  async function checkAll() { await Promise.all(cards.value.filter(c => c.launch || c.installed).map(c => check(c.id))) }
+  async function setConnection(id: string, c: Connection) {
+    try { error.value = null; const r = await (await backend).setConnection(id, c); ready.value = { ...ready.value, [id]: r } } catch (e) { error.value = String(e) }
+  }
 
   async function load(refresh = false) {
     loading.value = true
@@ -32,5 +45,5 @@ export const useAgents = defineStore('agents', () => {
   const install = (id: string) => act(id, api => api.installAgent(id))
   const uninstall = (id: string) => act(id, api => api.uninstallAgent(id))
 
-  return { cards, notice, error, busy, loading, runnable, load, install, uninstall }
+  return { cards, notice, error, busy, loading, ready, runnable, pickable, load, install, uninstall, check, checkAll, setConnection }
 })

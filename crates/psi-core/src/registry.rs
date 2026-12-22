@@ -157,8 +157,14 @@ pub async fn fetch_text(url: &str) -> Result<String> {
     Ok(http()?.get(url).send().await?.error_for_status()?.text().await?)
 }
 
+/// No limit on the whole request: a 50 MB agent on a slow line must still
+/// arrive. A connection that cannot open, or stalls for a minute, fails.
 pub(crate) fn http() -> Result<reqwest::Client> {
-    Ok(reqwest::Client::builder().timeout(Duration::from_secs(300)).user_agent("psi-desktop").build()?)
+    Ok(reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(30))
+        .read_timeout(Duration::from_secs(60))
+        .user_agent("psi-pencil")
+        .build()?)
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Primer-style button: default, primary (green), danger, invisible.
+// Button: default, primary (the one orange action per card), danger, invisible.
 withDefaults(defineProps<{ variant?: 'default' | 'primary' | 'danger' | 'invisible'; size?: 'sm' | 'md' | 'lg'; type?: 'button' | 'submit' }>(), { variant: 'default', size: 'md', type: 'button' })
 </script>
 
@@ -14,8 +14,8 @@ withDefaults(defineProps<{ variant?: 'default' | 'primary' | 'danger' | 'invisib
 .sm { height: 28px; padding: 0 10px; font-size: 12px; }
 .md { height: 32px; padding: 0 14px; font-size: 14px; }
 .lg { height: 40px; padding: 0 18px; font-size: 15px; }
-.primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
-.primary:hover:not(:disabled) { background: var(--primary); filter: brightness(1.07); }
+.primary { background: var(--brand); border-color: var(--brand); color: var(--on-brand); font-weight: 600; }
+.primary:hover:not(:disabled) { background: var(--brand); filter: brightness(1.06); }
 .danger { color: var(--danger); }
 .danger:hover:not(:disabled) { background: var(--danger); border-color: var(--danger); color: var(--on-accent); }
 .invisible { border-color: transparent; background: transparent; color: var(--accent); }

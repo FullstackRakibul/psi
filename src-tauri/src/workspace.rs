@@ -61,15 +61,21 @@ pub fn read_file(path: String, state: State<'_, AppState>) -> Res<String> {
 
 #[tauri::command]
 pub fn save_file(path: String, content: String, state: State<'_, AppState>) -> Res<()> {
-    state.roots()?.write(&path, &content).map(|_| ()).map_err(e)
+    state.roots()?.write(&path, &content).map(|_| ()).map_err(e)?;
+    crate::staged::mark_user_write(&state, &[&path]);
+    Ok(())
 }
 
 #[tauri::command]
 pub fn rename_path(from: String, to: String, state: State<'_, AppState>) -> Res<()> {
-    state.roots()?.rename(&from, &to).map(|_| ()).map_err(e)
+    state.roots()?.rename(&from, &to).map(|_| ()).map_err(e)?;
+    crate::staged::mark_user_write(&state, &[&from, &to]);
+    Ok(())
 }
 
 #[tauri::command]
 pub fn delete_path(path: String, state: State<'_, AppState>) -> Res<()> {
-    state.roots()?.remove_path(&path).map_err(e)
+    state.roots()?.remove_path(&path).map_err(e)?;
+    crate::staged::mark_user_write(&state, &[&path]);
+    Ok(())
 }

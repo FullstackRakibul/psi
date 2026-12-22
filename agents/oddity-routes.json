@@ -1,0 +1,36 @@
+{
+  "about": "How each agent is pointed at the Oddity gateway with the odd_ key. Data, not code: psi-core reads it. Only entries checked against the agent's official docs belong here; an agent without an entry offers only its own sign-in. Placeholders: {key} the odd_ key, {base} the gateway URL ending in /v1, {host} scheme and host of {base}, {basePath} the path of {base} without the leading slash, {model} the default model from Settings.",
+  "routes": {
+    "pandulipi": {
+      "docs": "pandulipi reads ODDITY_API_KEY through its mostisko provider (Oddity CLI).",
+      "env": { "ODDITY_API_KEY": "{key}" }
+    },
+    "github-copilot-cli": {
+      "docs": "https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/use-byok-models",
+      "env": {
+        "COPILOT_PROVIDER_TYPE": "openai",
+        "COPILOT_PROVIDER_BASE_URL": "{base}",
+        "COPILOT_PROVIDER_API_KEY": "{key}",
+        "COPILOT_MODEL": "{model}"
+      }
+    },
+    "goose": {
+      "docs": "https://block.github.io/goose/docs/getting-started/providers",
+      "env": {
+        "GOOSE_PROVIDER": "openai",
+        "OPENAI_HOST": "{host}",
+        "OPENAI_BASE_PATH": "{basePath}/chat/completions",
+        "OPENAI_API_KEY": "{key}",
+        "GOOSE_MODEL": "{model}"
+      }
+    },
+    "qwen-code": {
+      "docs": "https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/",
+      "env": { "OPENAI_API_KEY": "{key}", "OPENAI_BASE_URL": "{base}", "OPENAI_MODEL": "{model}" }
+    },
+    "aider": {
+      "docs": "https://aider.chat/docs/llms/openai-compat.html",
+      "env": { "OPENAI_API_BASE": "{base}", "OPENAI_API_KEY": "{key}", "AIDER_MODEL": "openai/{model}" }
+    }
+  }
+}
