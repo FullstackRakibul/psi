@@ -8,6 +8,7 @@ import { useTerm } from './term'
 import { useStaged } from './staged'
 import type { AcpEvent, Decision, Entry, FileChange, Item, PermMode, RootView, Session, Tab } from '../lib/types'
 import { applyEvent } from '../lib/events'
+import { fromStored, toStored } from '../lib/history'
 import { folderActions } from './folders'
 
 /** What the Chat view shows. The top-level tab lives in stores/nav.ts. */
@@ -42,7 +43,9 @@ export const useApp = defineStore('app', () => {
   const activeTab = ref<string | null>(null)
   const texts = reactive<Record<string, { text: string; dirty: boolean }>>({})
   const error = ref<string | null>(null)
-  const teams = ref<Team[]>(load('psi.teams', [{ id: 't1', name: 'kotha platform', members: [{ agentId: 'claude', role: 'leader' }, { agentId: 'pandulipi', role: 'member' }] }]))
+  const teams = ref<Team[]>(load('psi.teams', [{ id: 't1', name: 'kotha platform', members: [{ agentId: 'claude-acp', role: 'leader' }, { agentId: 'pandulipi', role: 'member' }] }]))
+  // The seeded team once named its leader 'claude', an id no agent has: the registry's is 'claude-acp'.
+  for (const m of teams.value.find(t => t.id === 't1')?.members ?? []) if (m.agentId === 'claude') m.agentId = 'claude-acp'
   const teamId = ref<string | null>(null)
   const teamTarget = ref(0)
   const teamLayout = ref<'grid' | 'single' | 'list'>('grid')
@@ -177,7 +180,8 @@ export const useApp = defineStore('app', () => {
   /** `again`: resend after sign-in, without a second copy of the message. */
   async function sendTo(s: Session, text: string, again = false) {
     const sid = s.id, list = (items[sid] ??= [])
-    if (!again) { list.push({ t: 'user', text }); await api.saveMessage(sid, 'user', { text }) }
+    if (!again) { list.push({ t: 'user', text }); await guard(api.saveMessage(sid, 'user', { text })) }
+    const from = list.length
     running[sid] = true
     try {
       await api.prompt(sid, s.agent, text, e => onEvent(sid, e))
@@ -185,8 +189,13 @@ export const useApp = defineStore('app', () => {
       list.push({ t: 'note', level: 'error', text: String(e) })
     } finally {
       running[sid] = false
-      const last = [...list].reverse().find(i => i.t === 'agent') as Extract<Item, { t: 'agent' }> | undefined
-      if (last) { last.done = true; await api.saveMessage(sid, 'agent', { text: last.text }) }
+      // Keep the whole turn: every agent message, thought, tool step, note and review answer.
+      const turn = list.slice(from)
+      for (const it of turn) if (it.t === 'agent') it.done = true
+      for (const it of turn) {
+        const row = toStored(it)
+        if (row) await guard(api.saveMessage(sid, row[0], row[1]))
+      }
       sessions.value = await api.listSessions()
       await refreshChanges()
     }
@@ -221,7 +230,7 @@ export const useApp = defineStore('app', () => {
   }
   async function loadItems(id: string) {
     const msgs = (await api.sessionMessages(id)) ?? []
-    items[id] = msgs.map(([role, body]) => role === 'user' ? { t: 'user', text: body.text } : { t: 'agent', text: body.text, done: true })
+    items[id] = msgs.map(([role, body]) => fromStored(role, body)).filter((it): it is Item => it !== null)
   }
   function createTeam(name: string) {
     const t: Team = { id: 't' + Date.now(), name, members: [{ agentId: agentId.value, role: 'leader' }] }

@@ -98,14 +98,14 @@ const inRoot = (r: RootView) => Object.keys(files).filter(p => p.startsWith(r.pa
 
 const day = 86400000
 let sessions: Session[] = [
-  { id: 'm1', project: 'hameemgroup', title: 'Update contact page leadership list', agent: 'claude', status: 'active', created: Date.now() - 32 * day, updated: Date.now() - 31 * day, added: 57, deleted: 9 },
+  { id: 'm1', project: 'hameemgroup', title: 'Update contact page leadership list', agent: 'claude-acp', status: 'active', created: Date.now() - 32 * day, updated: Date.now() - 31 * day, added: 57, deleted: 9 },
   { id: 'm2', project: 'weavo-Go', title: 'This guide explains how to integrate the PO API', agent: 'pandulipi', status: 'active', created: Date.now() - 190 * day, updated: Date.now() - 185 * day, added: 0, deleted: 0 },
   { id: 'm3', project: 'weavo-Go', title: 'This guide explains how to integrate buyer sync', agent: 'gemini', status: 'done', created: Date.now() - 200 * day, updated: Date.now() - 186 * day, added: 12, deleted: 3 },
 ]
 // ?sessions=40 fills the list, to check that only the Sessions list scrolls.
 const extra = Number(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('sessions') : 0) || 0
 for (let i = 0; i < extra; i++) {
-  sessions.push({ id: 'x' + i, project: ['kotha', 'kotha-api', 'mostisko'][i % 3], title: `Sample session ${i + 1}`, agent: ['claude', 'pandulipi', 'gemini'][i % 3], status: 'active', created: Date.now() - (i + 2) * day, updated: Date.now() - (i + 1) * day, added: i * 3, deleted: i })
+  sessions.push({ id: 'x' + i, project: ['kotha', 'kotha-api', 'mostisko'][i % 3], title: `Sample session ${i + 1}`, agent: ['claude-acp', 'pandulipi', 'gemini'][i % 3], status: 'active', created: Date.now() - (i + 2) * day, updated: Date.now() - (i + 1) * day, added: i * 3, deleted: i })
 }
 const messages: Record<string, [string, any][]> = {}
 let policy: PermMode = 'ask'
